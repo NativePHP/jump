@@ -23,6 +23,7 @@
         "nativephp/mobile-local-notifications": "^0.1",
         "nativephp/mobile-media-player": "^1.0",
         "nativephp/mobile-network": "^1.1",
+        "nativephp/mobile-ota": "^1.0",
         "nativephp/mobile-scanner": "^1.1",
         "nativephp/mobile-secure-storage": "^1.1",
         "nativephp/mobile-share": "^1.1",

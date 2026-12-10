@@ -18,6 +18,7 @@ use NativePHP\Discovery\DiscoveryServiceProvider;
 use NativePHP\JumpClient\JumpClientServiceProvider;
 use NativePHP\LocalNotifications\LocalNotificationsServiceProvider;
 use NativePHP\MediaPlayer\MediaPlayerServiceProvider;
+use Nativephp\MobileOta\OtaServiceProvider;
 
 class NativeServiceProvider extends ServiceProvider
 {
@@ -64,6 +65,7 @@ class NativeServiceProvider extends ServiceProvider
             GeolocationServiceProvider::class,
             MediaPlayerServiceProvider::class,
             LocalNotificationsServiceProvider::class,
+            OtaServiceProvider::class,
         ];
     }
 }
