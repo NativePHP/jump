@@ -35,9 +35,9 @@ function jumpPreviewSnapshot(string $detail = 'Morning swim'): array
     ];
 }
 
-function scanJumpPreview(string $ticket): TestableComponent
+function scanJumpPreview(string $ticket, ?string $platform = null): TestableComponent
 {
-    $home = Native::visit('/')
+    $home = Native::visit('/', platform: $platform)
         ->emitNative(CodeScanned::class, ['data' => 'jump://supernative?ticket='.$ticket, 'format' => 'qr'])
         ->assertNavigatedTo('/supernative')
         ->assertNativeNotCalled('JumpClient.Connect');
@@ -119,7 +119,7 @@ function liveJumpSnapshot(): array
     return $snapshot;
 }
 
-function liveJumpPreview(mixed $live, mixed $writes = null, mixed $frames = null): TestableComponent
+function liveJumpPreview(mixed $live, mixed $writes = null, mixed $frames = null, ?string $platform = null): TestableComponent
 {
     Http::fake([
         JUMP_PREVIEW_API.'/claim' => Http::response(['token' => str_repeat('d', 64), 'expires_at' => now()->addMinutes(20)->toIso8601String()]),
@@ -130,7 +130,7 @@ function liveJumpPreview(mixed $live, mixed $writes = null, mixed $frames = null
         '*' => Http::response('', 404),
     ]);
 
-    return scanJumpPreview(str_repeat('t', 64));
+    return scanJumpPreview(str_repeat('t', 64), $platform);
 }
 
 function liveJumpRequests(string $endpoint = 'action'): array
@@ -142,6 +142,61 @@ function liveJumpRequests(string $endpoint = 'action'): array
 beforeEach(function () {
     Http::preventStrayRequests();
 });
+
+test('the iOS tab style changes on a poll without leaving the current preview screen', function (bool $live) {
+    $tabs = [
+        ['url' => '/s1', 'label' => 'Events', 'icon' => 'home', 'ios' => 'house.fill'],
+        ['url' => '/s2', 'label' => 'Details', 'icon' => 'star', 'ios' => 'star.fill'],
+    ];
+    $solid = $live ? liveJumpSnapshot() : jumpPreviewSnapshot();
+    $solid['ios'] = ['tab_bar' => 'solid'];
+    $solid['screens'][0]['tabs'] = $solid['screens'][1]['tabs'] = $tabs;
+    $glass = [...$solid, 'ios' => ['tab_bar' => 'glass']];
+    $frames = Http::sequence()->push($solid)->push($glass)->push($solid);
+    $first = liveJumpScreen('Live events');
+    $second = liveJumpScreen('Live detail', 1);
+    $first['screen']['tabs'] = $second['screen']['tabs'] = $tabs;
+    $detail = $live ? 'Live detail' : 'Morning swim';
+    $preview = liveJumpPreview(Http::sequence()->push($first)->push($second)->push($second)
+        ->push($first)->push($second)->push($second), frames: $frames, platform: 'ios');
+
+    $preview->assertMissingElement('native_root_tabs')->tap('Details')->assertSee($detail)
+        ->firePoll('refreshPreview')->assertSee($detail)
+        ->assertElement('native_root_tabs')->assertTabActive('Details')
+        ->assertHasTab('Events');
+    expect($preview->tree()['props'])->toMatchArray(['current_uri' => '/supernative', 'tab_highlight' => 'sn-s2']);
+    $preview->tap('sn-s1')->assertTabActive('Events')->assertSee($live ? 'Live events' : 'Upcoming events')
+        ->tap('sn-s2')->assertTabActive('Details')->assertSee($detail)
+        ->firePoll('refreshPreview')->assertSee($detail)->assertMissingElement('native_root_tabs')
+        ->assertSee('Events')->assertSee('Details');
+    expect(array_column($preview->tree()['children'], 'ref'))->toContain('sn-solid-tabs');
+    expect(liveJumpRequests('claim'))->toHaveCount(1);
+    expect(liveJumpRequests('action'))->toBeEmpty();
+})->with([false, true]);
+
+test('android and older snapshots keep local tab controls and single destinations stay barless', function (string $platform, ?string $style, int $count) {
+    $snapshot = jumpPreviewSnapshot();
+    if ($style !== null) {
+        $snapshot['ios']['tab_bar'] = $style;
+    }
+    $snapshot['screens'][0]['tabs'] = array_slice([
+        ['url' => '/s1', 'label' => 'Events'],
+        ['url' => '/s2', 'label' => 'Details'],
+    ], 0, $count);
+    $preview = liveJumpPreview(Http::response([], 404), frames: Http::response($snapshot), platform: $platform)
+        ->assertSee('Upcoming events')->assertMissingElement('native_root_tabs');
+    if ($count === 2) {
+        $preview->tap('Details')->assertSee('Morning swim');
+    } else {
+        $preview->assertDontSee('Events');
+    }
+})->with([
+    ['android', 'glass', 2],
+    ['ios', null, 2],
+    ['ios', 'other', 2],
+    ['ios', 'glass', 1],
+    ['ios', 'glass', 0],
+]);
 
 test('a scan opens a native preview, refreshes in place and handles screen taps locally', function () {
     // Builder tickets use Str::random(), while the exchanged reader token is hex.

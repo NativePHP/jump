@@ -15,6 +15,7 @@ use Illuminate\Support\Str;
 use Illuminate\View\View;
 use InvalidArgumentException;
 use Native\Mobile\Attributes\Poll;
+use Native\Mobile\Edge\Layouts\Builders\TabBarOptions;
 use Native\Mobile\Edge\NativeComponent;
 use NativePHP\JumpClient\Facades\JumpClient;
 use Throwable;
@@ -240,6 +241,12 @@ final class SuperNativePreview extends NativeComponent
         } catch (Throwable) {
             $this->endPreview('This design needs a newer version of Jump or a simpler screen.');
         }
+    }
+
+    public function tabBarOptions(): ?TabBarOptions
+    {
+        // All glass tabs share the Jump route, so the preview path owns selection.
+        return TabBarOptions::make()->highlight(SuperNativeRenderer::tabId($this->current))->hidden(false);
     }
 
     public function go(string $destination): void

@@ -6,6 +6,7 @@ namespace App\Support;
 
 use InvalidArgumentException;
 use Native\Mobile\Edge\NativeElementCollector as Collector;
+use Native\Mobile\Facades\System;
 
 /**
  * SuperNative sends display data. Only this local code chooses native elements,
@@ -97,8 +98,21 @@ final class SuperNativeRenderer
             'native-key' => 'preview-'.substr($path, 1),
         ]);
         $renderer->nodes($screen['nodes']);
-        $renderer->tabs($screen['tabs'] ?? [], $path);
         Collector::close();
+
+        // Keep the bar outside the flexible content so short screens still
+        // anchor it at the bottom. NativePHP hoists system chrome from here.
+        $tabs = $screen['tabs'] ?? [];
+        if (count($tabs) < 2) {
+            return;
+        }
+        if (($data['ios']['tab_bar'] ?? null) === 'glass'
+            && count(array_unique(array_column($tabs, 'url'))) === count($tabs)
+            && System::platform() === 'ios') {
+            $renderer->glassTabs($tabs, $path);
+        } else {
+            $renderer->solidTabs($tabs, $path);
+        }
     }
 
     private function checkScreen(array $screen): void
@@ -236,13 +250,38 @@ final class SuperNativeRenderer
         }
     }
 
-    /** Jump already owns the root navigation chrome. Keep the project's tabs inside it. */
-    private function tabs(array $tabs, string $path): void
+    public static function tabId(string $path): string
     {
-        if (count($tabs) < 2) {
-            return;
+        return 'sn-'.substr($path, 1);
+    }
+
+    private function glassTabs(array $tabs, string $path): void
+    {
+        $mode = System::isDarkMode() ? 'dark' : 'light';
+        Collector::open('bottom_nav', [
+            'active-color' => $this->colors[$mode]['primary'] ?? $this->colors['light']['primary'] ?? null,
+            'hide-on-push' => false,
+        ]);
+        foreach ($tabs as $tab) {
+            $to = $tab['url'];
+            Collector::leaf('bottom_nav_item', [
+                'id' => self::tabId($to),
+                'ref' => self::tabId($to),
+                'label' => $tab['label'] ?? '',
+                'icon' => self::icon($tab['icon'] ?? null) ?? 'circle',
+                'ios' => self::icon($tab['ios'] ?? null),
+                'active' => $to === $path,
+                // Each tab hosts the same Jump component. Only go() handles preview paths.
+                'url' => '/supernative',
+                '_press' => "go('{$to}')",
+            ]);
         }
-        Collector::open('row', ['class' => $this->classes('w-full bg-theme-surface border-t border-theme-outline')]);
+        Collector::close();
+    }
+
+    private function solidTabs(array $tabs, string $path): void
+    {
+        Collector::open('row', ['ref' => 'sn-solid-tabs', 'class' => $this->classes('w-full bg-theme-surface border-t border-theme-outline')]);
         foreach ($tabs as $tab) {
             $to = $tab['url'];
             $active = $to === $path;

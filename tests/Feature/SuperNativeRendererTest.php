@@ -42,10 +42,12 @@ it('renders inside Jump without changing the theme or replacing the shell contro
         SuperNativeRenderer::render($this->preview, '/s1');
         Collector::close();
     })->toArray($registry);
-    [$header, $preview] = $tree['children'];
-    [$body, $tabs] = $preview['children'];
+    [$header, $preview, $tabs] = $tree['children'];
+    [$body] = $preview['children'];
     $button = $body['children'][0];
     expect($header['props']['text'])->toBe('Exit')
+        ->and($preview['layout']['flex_grow'])->toEqual(1)
+        ->and($tabs['type'])->toBe('row')
         ->and($body['type'])->toBe('scroll_view')
         ->and($body['layout']['flex_grow'])->toEqual(1)
         ->and($button['style']['bg_color'])->toBe('#E64066')
