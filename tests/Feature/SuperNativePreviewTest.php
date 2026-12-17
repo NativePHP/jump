@@ -6,7 +6,7 @@ use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 
-const JUMP_PREVIEW_API = 'https://supernative-builder-production-bgbqxh.laravel.cloud/jump';
+const JUMP_PREVIEW_API = 'https://app.supernative.app/jump';
 
 function jumpPreviewSnapshot(string $detail = 'Morning swim'): array
 {

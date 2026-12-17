@@ -16,7 +16,7 @@ use Throwable;
 final class SuperNativePreview extends NativeComponent
 {
     // The QR carries a single-use ticket. It can never choose a host or a route.
-    private const BASE = 'https://supernative-builder-production-bgbqxh.laravel.cloud/jump';
+    private const BASE = 'https://app.supernative.app/jump';
 
     private const LIMIT = 2097152;
 
