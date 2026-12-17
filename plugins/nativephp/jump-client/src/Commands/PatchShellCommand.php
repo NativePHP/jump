@@ -116,6 +116,19 @@ class PatchShellCommand extends NativePluginHookCommand
         }
 
         $src = file_get_contents($file);
+        // Only a SwiftUI press can authorize one local feedback image. This
+        // hook is independent of the pre-existing remote event fork.
+        $tap = 'JumpClientFunctions.CapturePreview.recordPress(callbackId, nodeId: nodeId)';
+        if (! str_contains($src, $tap)) {
+            $anchor = 'static func sendPressEvent(_ callbackId: Int, nodeId: Int) {';
+            if (substr_count($src, $anchor) === 1) {
+                $src = str_replace($anchor, $anchor."\n        ".$tap, $src);
+                file_put_contents($file, $src);
+                $this->info('jump-client: installed local preview press guard.');
+            } else {
+                $this->warn('jump-client: no iOS press anchor. Preview capture is unavailable.');
+            }
+        }
         if (str_contains($src, self::MARKER)) {
             $this->info('jump-client: iOS event fork already present.');
 

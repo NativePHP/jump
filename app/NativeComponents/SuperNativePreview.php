@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace App\NativeComponents;
 
+use App\Support\SuperNativeLive;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
+use InvalidArgumentException;
 use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\NativeComponent;
+use NativePHP\JumpClient\Facades\JumpClient;
 use Throwable;
 
 final class SuperNativePreview extends NativeComponent
@@ -37,6 +41,44 @@ final class SuperNativePreview extends NativeComponent
     private ?string $message = null;
 
     private int $missed = 0;
+
+    public string $comment = '';
+
+    public bool $includeScreenshot = false;
+
+    /** @var array{path: string, name: string}|null */
+    private ?array $commentTarget = null;
+
+    private ?string $screenshot = null;
+
+    private ?string $commentError = null;
+
+    private bool $screenUnavailable = false;
+
+    /** @var array{signature: string, id: string}|null */
+    private ?array $attempt = null;
+
+    private int $sentUntil = 0;
+
+    private ?SuperNativeLive $frame = null;
+
+    private ?string $readError = null;
+
+    private bool $liveOpen = false;
+
+    private ?array $editing = null;
+
+    private array $inputs = [];
+
+    private ?array $review = null;
+
+    private ?array $writeAttempt = null;
+
+    private ?string $writeError = null;
+
+    private bool $writeBlocked = false;
+
+    private int $savedUntil = 0;
 
     public function mount(): void
     {
@@ -127,17 +169,29 @@ final class SuperNativePreview extends NativeComponent
                 throw new \LengthException('Oversized preview.');
             }
             $data = json_decode($json, true, 128, JSON_THROW_ON_ERROR);
+            if ($this->snapshot && ($this->snapshot['live'] ?? false) !== ($data['live'] ?? false)) {
+                $this->endPreview('The preview mode changed. Scan a new code to continue.');
+
+                return;
+            }
+            $previousTag = $this->etag;
             SuperNativeRenderer::validate($data);
             $this->snapshot = $data;
             $etag = $response->header('ETag');
             $this->etag = is_string($etag) && preg_match('/^"[a-f0-9]{64}"$/D', $etag) ? $etag : null;
             $paths = array_column($data['screens'], 'path');
+            if ($this->commentTarget && ! in_array($this->commentTarget['path'], $paths, true)) {
+                $this->screenRemoved();
+            }
             if (! in_array($this->current, $paths, true)) {
                 $this->current = $data['home'];
             }
             $this->history = array_values(array_intersect($this->history, $paths));
             $this->missed = 0;
             $this->message = null;
+            if (($data['live'] ?? false) && ($this->etag === null || $this->etag !== $previousTag)) {
+                $this->loadLive();
+            }
         } catch (ConnectionException) {
             if (++$this->missed >= 3) {
                 $this->endPreview('Lost the connection to SuperNative. Scan a new code to resume.');
@@ -156,11 +210,22 @@ final class SuperNativePreview extends NativeComponent
 
             return;
         }
+        if ($this->commentTarget !== null || $this->liveOpen) {
+            return;
+        }
+        if ($this->frame && preg_match('/^action:([1-9][0-9]{0,18})$/D', $destination, $match)) {
+            if ($destination === 'action:'.(int) $match[1]) {
+                $this->openAction((int) $match[1]);
+            }
+
+            return;
+        }
+        $from = $this->current;
         $screens = array_column($this->snapshot['screens'], null, 'path');
         if ($destination === 'back') {
             $this->current = array_pop($this->history) ?? $this->snapshot['home'];
         } elseif ($destination !== $this->current && isset($screens[$destination])) {
-            if (in_array($destination, array_column($screens[$this->current]['tabs'] ?? [], 'url'), true)) {
+            if (in_array($destination, array_column($this->frame?->screen['tabs'] ?? $screens[$this->current]['tabs'] ?? [], 'url'), true)) {
                 $this->history = [];
             } else {
                 $this->history[] = $this->current;
@@ -168,10 +233,306 @@ final class SuperNativePreview extends NativeComponent
             }
             $this->current = $destination;
         }
+        if ($this->current !== $from && ($this->snapshot['live'] ?? false)) {
+            $this->loadLive();
+        }
+    }
+
+    private function liveSession(): bool
+    {
+        if (! $this->token || ! ($this->snapshot['live'] ?? false)) {
+            return false;
+        }
+        if ($this->expires <= time()) {
+            $this->endPreview('Your preview has ended. Scan a new code to continue.');
+
+            return false;
+        }
+
+        return true;
+    }
+
+    // Keep live content separate from the sample snapshot. A failed load must
+    // never show another screen's data, or imply that sample values are real.
+    private function loadLive(): void
+    {
+        if (! $this->liveSession()) {
+            return;
+        }
+        $this->frame = null;
+        $this->readError = null;
+        try {
+            $response = $this->request($this->token)->post(self::BASE.'/live', ['screen' => $this->current]);
+            if (in_array($response->status(), [401, 404, 410], true)) {
+                $this->endPreview('The live preview ended. Scan a new code to reconnect.');
+
+                return;
+            }
+            if ($response->ok() && strlen($response->body()) <= self::LIMIT) {
+                $this->frame = SuperNativeLive::fromResponse($this->snapshot, $this->current,
+                    json_decode($response->body(), true, 128, JSON_THROW_ON_ERROR));
+            } else {
+                $this->readError = match ($response->status()) {
+                    403 => 'Sign in to the app in SuperNative, then scan a new live preview code.',
+                    409 => 'This screen or its server is unavailable. Refresh after checking SuperNative.',
+                    429 => 'Too many requests. Wait a minute, then refresh.',
+                    default => 'Live data is unavailable. Check the connection and try again.',
+                };
+            }
+        } catch (ConnectionException) {
+            $this->readError = 'Couldn’t reach SuperNative. Check your connection and try again.';
+        } catch (Throwable) {
+            $this->readError = 'Jump couldn’t verify the live screen. Try refreshing.';
+        }
+        // Never retarget a form that was open when the design changed.
+        if ($this->editing && ! $this->sameTarget()) {
+            $this->writeBlocked = true;
+            $this->writeError = 'This action is no longer available. Close and refresh before continuing.';
+        }
+    }
+
+    public function openLive(): void
+    {
+        if ($this->liveSession() && ! $this->commentTarget) {
+            $this->liveOpen = true;
+        }
+    }
+
+    public function refreshLive(): void
+    {
+        if (! $this->editing && ! $this->commentTarget) {
+            $this->closeLive();
+            $this->loadLive();
+        }
+    }
+
+    public function closeLive(): void
+    {
+        $this->liveOpen = $this->writeBlocked = false;
+        $this->editing = $this->review = $this->writeAttempt = null;
+        $this->inputs = [];
+        $this->writeError = null;
+    }
+
+    public function openAction(int $id): void
+    {
+        if (! $this->liveSession() || $this->commentTarget || $this->editing || ! isset($this->frame->actions[$id])) {
+            return;
+        }
+        $this->liveOpen = true;
+        $this->editing = [
+            'path' => $this->current, 'name' => $this->frame->screen['name'],
+            'account' => $this->frame->account, 'action' => $this->frame->actions[$id],
+        ];
+        if (! $this->editing['action']['fields']) {
+            $this->reviewAction();
+        }
+    }
+
+    private function sameTarget(): bool
+    {
+        return $this->editing && $this->frame && $this->editing['path'] === $this->current
+            && $this->editing['account'] === $this->frame->account && $this->editing['name'] === $this->frame->screen['name']
+            && $this->editing['action'] === ($this->frame->actions[$this->editing['action']['id']] ?? null);
+    }
+
+    public function liveInput(int $index, string|bool $value): void
+    {
+        if ($this->writeBlocked || $this->review !== null || ! isset($this->editing['action']['fields'][$index])) {
+            return;
+        }
+        $this->inputs[$index] = is_bool($value) ? ($value ? '1' : '0') : $value;
+        $this->writeError = null;
+    }
+
+    public function reviewAction(): void
+    {
+        if (! $this->liveSession() || ! $this->sameTarget() || $this->writeBlocked || $this->review !== null) {
+            return;
+        }
+        try {
+            $this->review = $this->frame->review($this->editing['action']['id'], $this->inputs);
+            $this->writeError = null;
+        } catch (InvalidArgumentException $e) {
+            $this->writeError = $e->getMessage();
+        }
+    }
+
+    public function editAction(): void
+    {
+        if (! $this->writeBlocked) {
+            $this->review = null;
+            $this->writeError = null;
+        }
+    }
+
+    public function sendAction(): void
+    {
+        if (! $this->liveSession() || ! $this->sameTarget() || $this->writeBlocked || $this->review === null) {
+            return;
+        }
+        $action = $this->editing['action'];
+        if (($this->writeAttempt['values'] ?? null) !== $this->review) {
+            $this->writeAttempt = ['id' => (string) Str::uuid(), 'values' => $this->review];
+        }
+        $this->writeBlocked = true;
+        try {
+            $response = $this->request($this->token)->post(self::BASE.'/action', [
+                'screen' => $this->editing['path'],
+                'action_id' => $action['id'],
+                'revision' => $action['revision'],
+                'values' => (object) $this->review,
+                'request_id' => $this->writeAttempt['id'],
+            ]);
+            if ($response->successful() && $response->json('saved') === true) {
+                $this->closeLive();
+                $this->savedUntil = time() + 5;
+                $this->loadLive();
+
+                return;
+            }
+            if (in_array($response->status(), [401, 404, 410], true)) {
+                $this->endPreview('The live preview ended. Scan a new code to reconnect.');
+
+                return;
+            }
+            if (in_array($response->status(), [403, 409], true)) {
+                $this->closeLive();
+                $this->frame = null;
+                $this->readError = $response->status() === 403
+                    ? 'Sign in to the app in SuperNative, then scan a new live preview code.'
+                    : 'This action changed or its result is uncertain. Refresh to check your data.';
+
+                return;
+            }
+            $this->writeBlocked = false;
+            $this->writeError = match ($response->status()) {
+                422 => 'The app rejected the change. Check your entries and try again.',
+                429 => 'Too many requests. Wait a minute before trying again.',
+                default => 'Couldn’t confirm the change. Check your live data before trying again.',
+            };
+        } catch (Throwable) {
+            $this->writeBlocked = false;
+            $this->writeError = 'Couldn’t confirm the change. Check your live data before trying again.';
+        }
+    }
+
+    public function openComment(): void
+    {
+        if ($this->commentTarget !== null || $this->liveOpen || $this->readError || ! $this->snapshot || ! $this->token) {
+            return;
+        }
+        if ($this->expires <= time()) {
+            $this->endPreview('Your preview has ended. Scan a new code to continue.');
+
+            return;
+        }
+        // Freeze the identity and image before the sheet and keyboard appear.
+        // A later refresh may rename or remove this screen while the user types.
+        $screens = array_column($this->snapshot['screens'], null, 'path');
+        $this->commentTarget = [
+            'path' => $this->current,
+            'name' => trim($this->frame?->screen['name'] ?? $screens[$this->current]['name'] ?? '') ?: 'Current screen',
+        ];
+        $this->sentUntil = 0;
+        $this->comment = '';
+        $this->includeScreenshot = false;
+        try {
+            $this->screenshot = JumpClient::capturePreview();
+        } catch (Throwable) {
+            // Missing capture support must not prevent a text-only comment.
+            $this->screenshot = null;
+        }
+    }
+
+    private function screenRemoved(): void
+    {
+        $this->screenUnavailable = true;
+        $this->commentError = 'This screen is no longer available. Copy your comment before closing.';
+        $this->screenshot = null;
+        $this->includeScreenshot = false;
+    }
+
+    public function closeComment(): void
+    {
+        $this->commentTarget = $this->attempt = null;
+        $this->comment = '';
+        $this->commentError = $this->screenshot = null;
+        $this->screenUnavailable = $this->includeScreenshot = false;
+    }
+
+    public function sendComment(): void
+    {
+        if (! $this->commentTarget || ! $this->token || $this->screenUnavailable) {
+            return;
+        }
+        if ($this->expires <= time()) {
+            $this->endPreview('Your preview has ended. Scan a new code to continue.');
+
+            return;
+        }
+        $text = trim($this->comment);
+        if ($text === '' || mb_strlen($text) > 1000) {
+            $this->commentError = 'Enter a comment of 1–1,000 characters.';
+
+            return;
+        }
+        if ($this->includeScreenshot && $this->screenshot === null) {
+            $this->includeScreenshot = false;
+            $this->commentError = 'Screenshot unavailable. Send a text comment instead.';
+
+            return;
+        }
+
+        // A lost response is ambiguous. Repeat an unchanged submission with the
+        // same ID, even if a newer version of the preview has since arrived.
+        $signature = hash('sha256', ($this->includeScreenshot ? '1' : '0').$text);
+        if (($this->attempt['signature'] ?? null) !== $signature) {
+            $this->attempt = ['signature' => $signature, 'id' => (string) Str::uuid()];
+        }
+        try {
+            $request = $this->request($this->token)->asMultipart();
+            if ($this->includeScreenshot) {
+                $request->attach('screenshot', $this->screenshot, 'preview.jpg', ['Content-Type' => 'image/jpeg']);
+            }
+            $response = $request->post(self::BASE.'/feedback', [
+                'screen' => $this->commentTarget['path'],
+                'comment' => $text,
+                'request_id' => $this->attempt['id'],
+            ]);
+            if (in_array($response->status(), [200, 201], true) && is_array($response->json())) {
+                $this->closeComment();
+                $this->sentUntil = time() + 5;
+
+                return;
+            }
+            if (in_array($response->status(), [401, 403, 404, 410], true)) {
+                $this->endPreview('This preview ended. Show a new QR code in SuperNative to reconnect.');
+
+                return;
+            }
+            if ($response->status() === 409) {
+                $this->screenRemoved();
+
+                return;
+            }
+            $this->commentError = match ($response->status()) {
+                422 => 'Check your comment and attachment, then try again.',
+                429 => 'Too many comments. Wait a minute and try again.',
+                default => 'Couldn’t confirm delivery. Try sending again.',
+            };
+        } catch (Throwable) {
+            $this->commentError = 'Couldn’t confirm delivery. Try sending again.';
+        }
     }
 
     private function endPreview(?string $message = null): void
     {
+        $this->closeLive();
+        $this->frame = $this->readError = null;
+        $this->savedUntil = 0;
+        $this->closeComment();
+        $this->sentUntil = 0;
         $this->token = $this->etag = $this->snapshot = null;
         $this->current = '';
         $this->history = [];
@@ -195,6 +556,13 @@ final class SuperNativePreview extends NativeComponent
         return view('native.supernative', [
             'data' => $this->snapshot, 'path' => $this->current,
             'message' => $this->message, 'canGoBack' => (bool) $this->history,
+            'commentTarget' => $this->commentTarget, 'hasScreenshot' => $this->screenshot !== null,
+            'commentError' => $this->commentError, 'screenUnavailable' => $this->screenUnavailable,
+            'commentSent' => $this->sentUntil > time(),
+            'frame' => $this->frame, 'liveOpen' => $this->liveOpen, 'readError' => $this->readError,
+            'editing' => $this->editing, 'inputs' => $this->inputs, 'review' => $this->review,
+            'writeError' => $this->writeError, 'writeBlocked' => $this->writeBlocked,
+            'saved' => $this->savedUntil > time(),
         ]);
     }
 }

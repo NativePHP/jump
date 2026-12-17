@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Facade;
 
 /**
  * @method static void connect(string $host, string|int $port)
+ * @method static string|null capturePreview()
  *
  * @see \NativePHP\JumpClient\JumpClient
  */

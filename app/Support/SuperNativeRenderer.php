@@ -23,10 +23,13 @@ final class SuperNativeRenderer
 
     private array $colors = [];
 
-    private function __construct(array $data)
+    private array $destinations = [];
+
+    private function __construct(array $data, ?SuperNativeLive $frame = null)
     {
         $screens = $data['screens'] ?? null;
-        if (($data['version'] ?? null) !== 1 || ! is_array($screens) || ! array_is_list($screens) || count($screens) > 30) {
+        if (($data['version'] ?? null) !== 1 || (array_key_exists('live', $data) && ! is_bool($data['live']))
+            || ! is_array($screens) || ! array_is_list($screens) || count($screens) > 30) {
             throw new InvalidArgumentException('Unsupported preview.');
         }
         self::text($data['name'] ?? '', 100);
@@ -40,6 +43,14 @@ final class SuperNativeRenderer
         }
         if (! is_string($data['home'] ?? null) || ! isset($this->screens[$data['home']])) {
             throw new InvalidArgumentException('Missing preview home.');
+        }
+        if ($frame) {
+            if (($data['live'] ?? false) !== true || ! isset($this->screens[$frame->screen['path']])) {
+                throw new InvalidArgumentException('Unexpected live preview.');
+            }
+            foreach ($frame->actions as $id => $action) {
+                $this->destinations['action:'.$id] = true;
+            }
         }
         foreach (['light', 'dark'] as $mode) {
             $palette = $data['theme'][$mode] ?? [];
@@ -63,11 +74,19 @@ final class SuperNativeRenderer
         }
     }
 
-    /** Append to the current Blade render, preserving the shell's header and callback registry. */
-    public static function render(array $data, string $path): void
+    public static function validateLive(array $data, SuperNativeLive $frame): void
     {
-        $renderer = new self($data);
-        $screen = $renderer->screens[$path] ?? throw new InvalidArgumentException('Missing preview screen.');
+        (new self($data, $frame))->checkScreen($frame->screen);
+    }
+
+    /** Append to the current Blade render, preserving the shell's header and callback registry. */
+    public static function render(array $data, string $path, ?SuperNativeLive $frame = null): void
+    {
+        $renderer = new self($data, $frame);
+        if (($data['live'] ?? false) && ($frame?->screen['path'] ?? null) !== $path) {
+            throw new InvalidArgumentException('Missing live screen.');
+        }
+        $screen = $frame?->screen ?? $renderer->screens[$path] ?? throw new InvalidArgumentException('Missing preview screen.');
         $renderer->checkScreen($screen);
 
         Collector::open('column', [
@@ -109,7 +128,7 @@ final class SuperNativeRenderer
             }
             if ($type === 'pressable') {
                 $to = $node['to'] ?? null;
-                if (! is_string($to) || ($to !== 'back' && ! isset($this->screens[$to]))) {
+                if (! is_string($to) || ($to !== 'back' && ! isset($this->screens[$to]) && ! isset($this->destinations[$to]))) {
                     throw new InvalidArgumentException('Invalid preview destination.');
                 }
             }
