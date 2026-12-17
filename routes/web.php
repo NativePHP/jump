@@ -7,8 +7,11 @@ use App\NativeComponents\Layouts\AppStackLayout;
 use App\NativeComponents\Layouts\JumpTabsLayout;
 use App\NativeComponents\Playground;
 use App\NativeComponents\Settings;
+use App\NativeComponents\SuperNativePreview;
 use App\NativeComponents\Videos;
 use Illuminate\Support\Facades\Route;
+
+Route::native('/supernative', SuperNativePreview::class)->name('supernative.preview');
 
 // Jump shell: native bottom-tab chrome over the four top-level screens.
 Route::nativeGroup(JumpTabsLayout::class, function () {

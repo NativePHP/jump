@@ -58,6 +58,17 @@ class Home extends NativeComponent
     #[On(CodeScanned::class)]
     public function codeScanned(string $data): void
     {
+        // Never treat a malformed cloud QR as a LAN host/port instruction.
+        if (str_starts_with(strtolower($data), 'jump://supernative')) {
+            if (preg_match('~^jump://supernative\?ticket=([a-zA-Z0-9]{64})$~D', $data, $match)) {
+                // Keep this out of navigation URLs, history and public state.
+                app()->instance('jump.pending-supernative', $match[1]);
+                $this->navigate('/supernative');
+            }
+
+            return;
+        }
+
         if (preg_match('#[?&]host=([^&]+).*?[?&]port=([^&]+)#', $data, $m)
             || preg_match('#"host"\s*:\s*"([^"]+)".*?"port"\s*:\s*"?([^",}]+)#', $data, $m)) {
             $this->connect(urldecode($m[1]), urldecode($m[2]));

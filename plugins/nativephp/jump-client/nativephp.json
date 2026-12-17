@@ -28,6 +28,6 @@
         "init_function": "jumpClientPluginInit"
     },
     "hooks": {
-        "pre_compile": "native:jump-client:patch-shell"
+        "post_compile": "native:jump-client:patch-shell"
     }
 }

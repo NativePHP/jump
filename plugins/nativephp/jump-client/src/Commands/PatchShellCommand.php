@@ -5,14 +5,14 @@ namespace NativePHP\JumpClient\Commands;
 use Native\Mobile\Plugins\Commands\NativePluginHookCommand;
 
 /**
- * Pre-compile hook: durably re-apply the jump-client plugin's dual-mode fork to
+ * After plugin sources are copied, re-apply the jump-client plugin's dual-mode fork to
  * the generated shell's NativeElementBridge on every build.
  *
  * The plugin's Swift/Kotlin (runtime + relay) ship as normal plugin resources
  * and are copied in automatically. But making tap events route to the remote
  * WebSocket when a Jump session is live requires a ONE-LINE fork inside the
  * shell's own NativeElementBridge — a file `native:install` regenerates and
- * would otherwise clobber. Running this as a `pre_compile` hook re-inserts the
+ * would otherwise clobber. Running this as a `post_compile` hook re-inserts the
  * fork before each compile, idempotently, so it survives regeneration.
  *
  * On Android this hook also enables cleartext traffic for RELEASE builds
@@ -81,7 +81,7 @@ class PatchShellCommand extends NativePluginHookCommand
         <network-security-config>
             <!-- [jump-client] cleartext enabled: Jump connects to plain-HTTP LAN dev
                  servers, which release builds block by default. Rewritten on every
-                 build by native:jump-client:patch-shell (pre_compile hook). -->
+                 build by native:jump-client:patch-shell (post_compile hook). -->
             <base-config cleartextTrafficPermitted="true">
                 <trust-anchors>
                     <certificates src="system" />
@@ -95,6 +95,19 @@ class PatchShellCommand extends NativePluginHookCommand
 
     private function patchIos(): int
     {
+        // This scanner can now receive one-time project credentials. The
+        // upstream plugin prints both the scan and its full event payload.
+        // Omit those debug lines each time the iOS plugin is regenerated.
+        $scanner = $this->buildPath().'/NativePHP/Bridge/Plugins/Scanner/ScannerViewController.swift';
+        if (is_file($scanner)) {
+            $source = file_get_contents($scanner);
+            $safe = preg_replace('/^[ \t]*print\("[^\n]*\\\\\((?:data|payload)\)[^\n]*\n/m', '', $source);
+            if ($safe !== null && $safe !== $source) {
+                file_put_contents($scanner, $safe);
+                $this->info('jump-client: removed iOS scan payload logging.');
+            }
+        }
+
         $file = $this->buildPath().'/NativePHP/NativeRender/NativeElementBridge.swift';
         if (! is_file($file)) {
             $this->warn("jump-client: iOS NativeElementBridge not found at {$file} — skipping fork.");
