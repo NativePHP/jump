@@ -10,6 +10,7 @@ use App\Support\SuperNativeLive;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -71,6 +72,11 @@ final class SuperNativePreview extends NativeComponent
     private int $sentUntil = 0;
 
     private bool $editSent = false;
+
+    /** @var array<string, string> Screen path to the latest submitted AI edit's UUID. */
+    private array $pendingEdits = [];
+
+    private ?string $editResult = null;
 
     private ?SuperNativeLive $frame = null;
 
@@ -144,6 +150,38 @@ final class SuperNativePreview extends NativeComponent
             ]);
     }
 
+    // Only preview reads carry the edit ID. The API binds it to this user,
+    // project, screen and the markup being returned in this response.
+    private function previewRead(): PendingRequest
+    {
+        $request = $this->request($this->token);
+        if (isset($this->pendingEdits[$this->current])) {
+            $request->withHeaders(['X-Jump-Edit' => $this->pendingEdits[$this->current]]);
+        }
+
+        return $request;
+    }
+
+    private function receiveEditResult(Response $response): void
+    {
+        if (! isset($this->pendingEdits[$this->current])) {
+            return;
+        }
+        $result = $response->header('X-Jump-Edit-Result');
+        if ($result === 'superseded') {
+            $this->dismissEditReview();
+        } elseif (in_array($result, ['changed', 'unchanged', 'failed'], true)) {
+            $this->editResult = $result;
+            $this->sentUntil = 0;
+        }
+    }
+
+    public function dismissEditReview(): void
+    {
+        unset($this->pendingEdits[$this->current]);
+        $this->editResult = null;
+    }
+
     #[Poll(4000)]
     public function refreshPreview(): void
     {
@@ -156,7 +194,7 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
         try {
-            $request = $this->request($this->token);
+            $request = $this->previewRead();
             if ($this->etag !== null) {
                 $request->withHeaders(['If-None-Match' => $this->etag]);
             }
@@ -167,6 +205,7 @@ final class SuperNativePreview extends NativeComponent
             // A screen being edited can temporarily leave the ready list. Keep
             // its last complete frame, navigation stack, draft and validator.
             if ($response->status() === 202 && $response->json('updating') === true) {
+                $this->editResult = null;
                 $this->updating = true;
                 $this->missed = 0;
                 $this->message = $this->snapshot ? null : 'SuperNative is updating the preview…';
@@ -178,8 +217,15 @@ final class SuperNativePreview extends NativeComponent
                 $this->updating = false;
                 $this->missed = 0;
                 $this->message = null;
-                if ($resuming && ($this->snapshot['live'] ?? false)) {
-                    $this->loadLive();
+                if ($this->snapshot['live'] ?? false) {
+                    // The edit may finish between polls, or the receipt may
+                    // arrive just after the relay served the changed markup.
+                    $receipt = $response->header('X-Jump-Edit-Result');
+                    if ($resuming || ($receipt && $receipt !== $this->editResult && ! $this->readError)) {
+                        $this->loadLive();
+                    }
+                } else {
+                    $this->receiveEditResult($response);
                 }
 
                 return;
@@ -218,11 +264,16 @@ final class SuperNativePreview extends NativeComponent
                 return;
             }
             $paths = array_column($data['screens'], 'path');
+            // A different tab may disappear from the ready list while it is
+            // being edited. Keep its request ID until review or session end.
+            $this->editResult = null;
             if ($this->commentTarget && ! in_array($this->commentTarget['path'], $paths, true)) {
                 $this->screenRemoved();
             }
             if (! in_array($this->current, $paths, true)) {
                 $this->current = $data['home'];
+            } elseif (! ($data['live'] ?? false)) {
+                $this->receiveEditResult($response);
             }
             $this->history = array_values(array_intersect($this->history, $paths));
             if ($this->checkingAccess) {
@@ -285,6 +336,7 @@ final class SuperNativePreview extends NativeComponent
             $this->current = $destination;
         }
         if ($this->current !== $from) {
+            $this->editResult = null;
             $this->updating = false;
             if ($this->snapshot['live'] ?? false) {
                 $this->loadLive();
@@ -315,8 +367,9 @@ final class SuperNativePreview extends NativeComponent
         }
         $this->frame = null;
         $this->readError = null;
+        $this->editResult = null;
         try {
-            $response = $this->request($this->token)->post(self::BASE.'/live', ['screen' => $this->current]);
+            $response = $this->previewRead()->post(self::BASE.'/live', ['screen' => $this->current]);
             if ($response->status() === 403 && $this->authHost !== null) {
                 $this->reloadAccount(true);
 
@@ -330,6 +383,7 @@ final class SuperNativePreview extends NativeComponent
             if ($response->ok() && strlen($response->body()) <= self::LIMIT) {
                 $this->frame = SuperNativeLive::fromResponse($this->snapshot, $this->current,
                     json_decode($response->body(), true, 128, JSON_THROW_ON_ERROR));
+                $this->receiveEditResult($response);
             } else {
                 $this->readError = match ($response->status()) {
                     403 => 'Sign in to the app in SuperNative, then scan a new live preview code.',
@@ -596,6 +650,10 @@ final class SuperNativePreview extends NativeComponent
             ]);
             if (in_array($response->status(), [200, 201], true) && is_array($response->json())) {
                 $this->editSent = $response->json('edit') === true;
+                if ($this->editSent) {
+                    $this->pendingEdits[$this->current] = $this->attempt['id'];
+                    $this->editResult = null;
+                }
                 $this->closeComment();
                 $this->sentUntil = time() + 5;
 
@@ -636,6 +694,8 @@ final class SuperNativePreview extends NativeComponent
 
     private function clearAccountContent(): void
     {
+        $this->pendingEdits = [];
+        $this->editResult = null;
         $this->closeLive();
         $this->frame = $this->readError = null;
         $this->savedUntil = 0;
@@ -678,6 +738,8 @@ final class SuperNativePreview extends NativeComponent
             'commentError' => $this->commentError, 'screenUnavailable' => $this->screenUnavailable,
             'commentSent' => $this->sentUntil > time(),
             'editSent' => $this->editSent,
+            'editResult' => $this->liveOpen || $this->commentTarget || $this->needsAuth() || $this->readError || $this->updating
+                ? null : $this->editResult,
             'frame' => $this->frame, 'liveOpen' => $this->liveOpen, 'readError' => $this->readError,
             'editing' => $this->editing, 'inputs' => $this->inputs, 'review' => $this->review,
             'writeError' => $this->writeError, 'writeBlocked' => $this->writeBlocked,

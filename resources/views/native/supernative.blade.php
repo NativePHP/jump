@@ -14,7 +14,7 @@
                 <text class="text-sm font-bold text-theme-primary">Live</text>
             </pressable>
         @endif
-        @if ($data && ! $readError && ! $updating && ! $needsAuth)
+        @if ($data && ! $readError && ! $updating && ! $needsAuth && ! $editResult)
             <pressable ref="supernative-capture-preview" @press="openComment" class="px-3 py-3 rounded-full bg-theme-primary">
                 <text class="text-sm font-semibold text-theme-on-primary">Comment</text>
             </pressable>
@@ -23,6 +23,21 @@
             <text class="text-sm font-semibold text-theme-on-surface">Done</text>
         </pressable>
     </row>
+    @if ($editResult)
+        <row class="w-full items-center gap-1 px-3 py-1 bg-theme-surface-variant">
+            <text class="flex-1 text-sm font-semibold text-theme-on-surface">{{ match ($editResult) {
+                'changed' => 'Did this fix it?',
+                'failed' => 'The edit failed.',
+                default => 'No changes were made.',
+            } }}</text>
+            <pressable @press="dismissEditReview" class="px-2 py-3">
+                <text class="text-sm font-semibold text-theme-on-surface">{{ $editResult === 'changed' ? 'Looks good' : 'Dismiss' }}</text>
+            </pressable>
+            <pressable ref="supernative-capture-preview" @press="openComment" class="rounded-full px-3 py-3 bg-theme-primary">
+                <text class="text-sm font-semibold text-theme-on-primary">Needs work</text>
+            </pressable>
+        </row>
+    @endif
     @if ($needsAuth && $data)
         @include('native.supernative-auth')
     @elseif ($readError)
