@@ -244,7 +244,7 @@ test('the comment sheet keeps its screen identity across refreshes and sends tex
         ->call('go', 'back')->assertDontSee('Upcoming events');
     expect(json_encode($preview->tree()))->not->toContain('private-screen', str_repeat('f', 64));
     expect(feedbackRequests())->toBeEmpty();
-    $preview->tap('Send comment')->assertSee('Comment sent')->assertSet('comment', '')
+    $preview->tap('Send to AI')->assertSee('Comment sent')->assertSet('comment', '')
         ->call('sendComment')->assertDontSee('Morning swim');
 
     $requests = feedbackRequests();
@@ -256,6 +256,7 @@ test('the comment sheet keeps its screen identity across refreshes and sends tex
         ->and($request->isMultipart())->toBeTrue()
         ->and($fields['screen'])->toBe('/s2')
         ->and($fields['comment'])->toBe('Make the title easier to read.')
+        ->and($fields['intent'])->toBe('edit')
         ->and($fields['request_id'])->toMatch('/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/')
         ->and($request->hasFile('screenshot'))->toBeFalse()
         ->and($request->body())->not->toContain('private-screen');
@@ -266,12 +267,12 @@ test('screenshot opt-in is per comment and a retry reuses the original upload an
     JumpClient::shouldReceive('capturePreview')->twice()->andReturn($jpeg);
     $preview = feedbackPreview(Http::sequence()->pushStatus(503)->push(['saved' => true])->push(['saved' => true], 201));
     $preview->tap('Comment')->input('comment', 'Align these dates')->toggle('includeScreenshot', true)
-        ->tap('Send with screenshot')->assertSee('Couldn’t confirm delivery. Try sending again.')
+        ->tap('Send to AI with screenshot')->assertSee('Couldn’t confirm delivery. Try sending again.')
         ->assertSet('comment', 'Align these dates')->assertSet('includeScreenshot', true);
     expect(json_encode($preview->tree(), JSON_THROW_ON_ERROR))->not->toContain(base64_encode($jpeg));
-    $preview->tap('Send with screenshot')->assertSee('Comment sent')
+    $preview->tap('Send to AI with screenshot')->assertSee('Comment sent')
         ->tap('Comment')->assertSet('includeScreenshot', false)->input('comment', 'Next suggestion')
-        ->tap('Send comment');
+        ->tap('Send to AI');
     [$first, $retry, $another] = feedbackRequests();
     $id = static fn (Request $request) => array_column($request->data(), 'contents', 'name')['request_id'];
     expect($first->hasFile('screenshot', $jpeg, 'preview.jpg'))->toBeTrue()
@@ -285,11 +286,11 @@ test('invalid input and dismissals never submit and missing camera support still
     Native::fakeBridge()->withoutCapability('JumpClient.CapturePreview');
     $preview = feedbackPreview(Http::response(['saved' => true]));
     $preview->tap('Comment')->assertMissingElement('toggle')
-        ->input('comment', '  ')->tap('Send comment')->assertSee('Enter a comment of 1–1,000 characters.')
-        ->input('comment', str_repeat('a', 1001))->tap('Send comment')->dismissSheet('closeComment')
+        ->input('comment', '  ')->tap('Send to AI')->assertSee('Enter a comment of 1–1,000 characters.')
+        ->input('comment', str_repeat('a', 1001))->tap('Send to AI')->dismissSheet('closeComment')
         ->assertSet('comment', '')->tap('Comment')->input('comment', 'Draft')->tap('Cancel');
     expect(feedbackRequests())->toBeEmpty();
-    $preview->tap('Comment')->assertSet('comment', '')->input('comment', 'Good')->tap('Send comment')->assertSee('Comment sent');
+    $preview->tap('Comment')->assertSet('comment', '')->input('comment', 'Good')->tap('Send to AI')->assertSee('Comment sent');
     expect(feedbackRequests())->toHaveCount(1);
 });
 
@@ -299,7 +300,7 @@ test('a removed screen never retargets a draft to the new home', function () {
     feedbackPreview(Http::response(['saved' => true]), Http::sequence()->push(jumpPreviewSnapshot())->push($next))
         ->tap('Comment')->input('comment', 'Fix the photo')->firePoll('refreshPreview')
         ->assertSee('This screen is no longer available. Copy your comment before closing.')
-        ->assertSet('comment', 'Fix the photo')->assertDontSee('Send comment')->call('sendComment');
+        ->assertSet('comment', 'Fix the photo')->assertDontSee('Send to AI')->call('sendComment');
     expect(feedbackRequests())->toBeEmpty();
 });
 
@@ -308,11 +309,11 @@ test('feedback errors preserve input and the user can retry after correcting it'
     $next['screens'] = [['path' => '/s1', 'name' => 'Home', 'nodes' => []]];
     feedbackPreview(Http::sequence()->pushStatus(422)->pushStatus(429)->pushStatus(409),
         Http::sequence()->push(jumpPreviewSnapshot())->push($next))
-        ->tap('Comment')->input('comment', 'Try this')->tap('Send comment')
+        ->tap('Comment')->input('comment', 'Try this')->tap('Send to AI')
         ->assertSee('Check your comment and attachment, then try again.')->assertSet('comment', 'Try this')
-        ->input('comment', 'Updated')->tap('Send comment')->assertSee('Too many comments. Wait a minute and try again.')
-        ->tap('Send comment')->assertSee('This screen is no longer available. Copy your comment before closing.')
-        ->assertDontSee('Send comment')->call('sendComment');
+        ->input('comment', 'Updated')->tap('Send to AI')->assertSee('Too many comments. Wait a minute and try again.')
+        ->tap('Send to AI')->assertSee('This screen is no longer available. Copy your comment before closing.')
+        ->assertDontSee('Send to AI')->call('sendComment');
     $ids = array_map(fn ($req) => array_column($req->data(), 'contents', 'name')['request_id'], feedbackRequests());
     expect($ids)->toHaveCount(3)->and($ids[1])->toBe($ids[2])->not->toBe($ids[0]);
 });
@@ -347,14 +348,14 @@ test('a comment racing an edit waits for recovery, preserving the original targe
             ->push(['updating' => true], 202)->push('', 304));
     $view = fn () => $preview->instance()->render()->getData();
     $preview->tap('Comment')->input('comment', 'Keep the link')->toggle('includeScreenshot', true)
-        ->tap('Send with screenshot')->assertDontSee('This screen is no longer available.')->assertDontSee('Send with screenshot')
+        ->tap('Send to AI with screenshot')->assertDontSee('This screen is no longer available.')->assertDontSee('Send to AI with screenshot')
         ->assertSet('comment', 'Keep the link')->assertSet('includeScreenshot', true)
         ->call('go', 'back')->call('sendComment');
     expect(feedbackRequests())->toHaveCount(1)
         ->and($view())->toMatchArray(['path' => '/s2', 'updating' => true, 'hasScreenshot' => true, 'sendingComment' => false]);
     $preview->firePoll('refreshPreview')->assertSee('Morning swim')->assertDontSee('Updating…');
     expect($view()['updating'])->toBeFalse()->and(feedbackRequests())->toHaveCount(1);
-    $preview->tap('Send with screenshot')->assertSee('Comment sent')->call('sendComment')
+    $preview->tap('Send to AI with screenshot')->assertSee('Comment sent')->call('sendComment')
         ->assertSet('includeScreenshot', false)->assertSet('comment', '');
     expect($view())->toMatchArray(['hasScreenshot' => false, 'sendingComment' => false, 'commentTarget' => null]);
     $payloads = array_map(fn ($request) => array_column($request->data(), 'contents', 'name'), feedbackRequests());
@@ -373,10 +374,10 @@ test('a comment only submits once while in flight and dismissing another draft d
             }
         }
 
-        return Http::response(['id' => 27], 201);
+        return Http::response(['id' => 27, 'edit' => true], 201);
     });
     $preview->tap('Comment')->input('comment', 'Adjust the text')->toggle('includeScreenshot', true)
-        ->tap('Send with screenshot')->assertSee('Comment sent')->tap('Comment')
+        ->tap('Send to AI with screenshot')->assertSee('Sent to AI')->tap('Comment')
         ->toggle('includeScreenshot', true)->dismissSheet('closeComment')->assertSet('includeScreenshot', false);
     expect($sending)->toBeTrue()->and(feedbackRequests())->toHaveCount(1)
         ->and($preview->instance()->render()->getData())->toMatchArray(['sendingComment' => false, 'hasScreenshot' => false]);
@@ -410,8 +411,8 @@ test('live writes stay paused during a builder edit and are revalidated on recov
 
 test('revoked feedback access clears the preview and any pending comment', function (int $status) {
     feedbackPreview(Http::response([], $status))->tap('Comment')
-        ->input('comment', 'Draft')->tap('Send comment')->assertSet('comment', '')
-        ->assertDontSee('Morning swim')->assertDontSee('Send comment')->assertSee('Return to Jump')
+        ->input('comment', 'Draft')->tap('Send to AI')->assertSet('comment', '')
+        ->assertDontSee('Morning swim')->assertDontSee('Send to AI')->assertSee('Return to Jump')
         ->call('sendComment');
     expect(feedbackRequests())->toHaveCount(1);
 })->with([401, 404, 410]);
@@ -451,7 +452,7 @@ test('a live action opens a native form and sends only reviewed values after exp
         ->tap('Review changes')->assertSee('Check the value for Date.')
         ->input('live-field-3', '')->tap('Review changes')->assertSee('Evening swim')
         ->assertSee('Yes')->assertSee('Swim')->assertSee('This will change real data in the app.')
-        ->call('go', '/s2')->call('openComment')->assertDontSee('Send comment');
+        ->call('go', '/s2')->call('openComment')->assertDontSee('Send to AI');
     expect(liveJumpRequests())->toBeEmpty();
     expect(json_encode($preview->tree(), JSON_THROW_ON_ERROR))->not->toContain(str_repeat('d', 64), hash('sha256', 'update'));
     $preview->tap('Send')->assertSee('Saved')->assertSee('Renamed')->call('sendAction');
@@ -563,7 +564,7 @@ test('a live comment uses the displayed screen identity and remains separate fro
     liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push($live))
         ->tap('View event')->tap('Comment')->assertSee('Friday swim')->call('openLive')
         ->call('refreshLive')->call('openAction', 24)->assertDontSee('Delete')
-        ->input('comment', 'Move this date')->tap('Send comment')->assertSee('Comment sent');
+        ->input('comment', 'Move this date')->tap('Send to AI')->assertSee('Comment sent');
     expect(liveJumpRequests())->toBeEmpty()->and(liveJumpRequests('live'))->toHaveCount(2)
         ->and(array_column(feedbackRequests()[0]->data(), 'contents', 'name')['screen'])->toBe('/s2');
 });

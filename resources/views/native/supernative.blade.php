@@ -6,15 +6,15 @@
             </pressable>
         @endif
         <column class="flex-1">
-            <text :max-lines="1" class="text-xs font-bold text-theme-primary">{{ $updating ? 'Updating…' : ($commentSent ? 'Comment sent' : ($saved ? 'Saved' : ($message && $data ? $message : ($data['name'] ?? 'SUPERNATIVE')))) }}</text>
+            <text :max-lines="1" class="text-xs font-bold text-theme-primary">{{ $updating ? 'Updating…' : ($commentSent ? ($editSent ? 'Sent to AI' : 'Comment sent') : ($saved ? 'Saved' : ($message && $data ? $message : ($data['name'] ?? 'SUPERNATIVE')))) }}</text>
             <text :max-lines="1" class="text-sm font-semibold text-theme-on-surface">{{ $screenName ?: 'Preview' }}</text>
         </column>
-        @if (($data['live'] ?? false) && ! $updating)
+        @if (($data['live'] ?? false) && ! $updating && ! $needsAuth)
             <pressable @press="openLive" class="px-3 py-3 rounded-full bg-theme-surface-variant">
                 <text class="text-sm font-bold text-theme-primary">Live</text>
             </pressable>
         @endif
-        @if ($data && ! $readError && ! $updating)
+        @if ($data && ! $readError && ! $updating && ! $needsAuth)
             <pressable ref="supernative-capture-preview" @press="openComment" class="px-3 py-3 rounded-full bg-theme-primary">
                 <text class="text-sm font-semibold text-theme-on-primary">Comment</text>
             </pressable>
@@ -23,7 +23,9 @@
             <text class="text-sm font-semibold text-theme-on-surface">Done</text>
         </pressable>
     </row>
-    @if ($readError)
+    @if ($needsAuth && $data)
+        @include('native.supernative-auth')
+    @elseif ($readError)
         <column class="w-full flex-1 px-8 items-center justify-center gap-4">
             <text class="text-lg font-semibold text-theme-on-surface">Live data unavailable</text>
             <text class="text-center text-theme-on-surface-variant">{{ $readError }}</text>
@@ -65,9 +67,9 @@
                     @elseif ($sendingComment)
                         <text class="text-sm text-theme-on-surface-variant">Sending comment…</text>
                     @elseif (! $screenUnavailable)
-                        <text class="text-sm text-theme-on-surface-variant">This goes to the project chat. To make a change, choose Use as edit in SuperNative.</text>
+                        <text class="text-sm text-theme-on-surface-variant">Sending starts an AI edit on this screen. Your comment and any attached screenshot go to SuperNative’s AI and project chat.</text>
                         <pressable @press="sendComment" class="w-full py-4 items-center rounded-2xl bg-theme-primary">
-                            <text class="font-semibold text-theme-on-primary">{{ $includeScreenshot ? 'Send with screenshot' : 'Send comment' }}</text>
+                            <text class="font-semibold text-theme-on-primary">{{ $includeScreenshot ? 'Send to AI with screenshot' : 'Send to AI' }}</text>
                         </pressable>
                     @endif
                     <pressable @press="closeComment" class="w-full py-3 items-center">
@@ -77,7 +79,7 @@
             </scroll-view>
         @endif
     </bottom-sheet>
-    @if ($data['live'] ?? false)
+    @if (($data['live'] ?? false) && ! $needsAuth)
         <bottom-sheet :visible="$liveOpen" title="Live data" @dismiss="closeLive" detents="large">
             @if ($liveOpen)
                 <scroll-view class="w-full h-full">
@@ -90,6 +92,15 @@
                         @endif
                         @if ($updating)
                             <text class="text-sm text-theme-on-surface-variant">Updating this screen. Live actions will return when it's ready.</text>
+                        @elseif ($confirmingLogout)
+                            <text class="text-xl font-bold text-theme-on-surface">Log out of {{ $data['name'] ?? 'this app' }}?</text>
+                            <text class="text-sm text-theme-on-surface-variant">{{ $authHost }}</text>
+                            @if ($authError)
+                                <text class="text-theme-destructive">{{ $authError }}</text>
+                            @endif
+                            <pressable @press="submitAuth({{ $authGeneration }})" class="w-full py-4 items-center rounded-2xl bg-theme-destructive">
+                                <text class="font-semibold text-theme-on-primary">Confirm log out</text>
+                            </pressable>
                         @elseif (! $editing)
                             @if ($readError)
                                 <text class="text-theme-destructive">{{ $readError }}</text>
@@ -107,6 +118,13 @@
                             @elseif ($frame)
                                 <text class="text-sm text-theme-on-surface-variant">This screen has no write actions.</text>
                             @endif
+                            @if ($authHost)
+                                <pressable @press="requestLogout" class="w-full py-3 items-center">
+                                    <text class="font-semibold text-theme-destructive">Log out</text>
+                                </pressable>
+                            @endif
+                        @elseif ($editing['action']['method'] === 'PHOTO')
+                            @include('native.supernative-photo')
                         @else
                             @php($action = $editing['action'])
                             @php($deleting = $action['method'] === 'DELETE')
@@ -156,7 +174,7 @@
                             @endif
                         @endif
                         <pressable @press="closeLive" class="w-full py-3 items-center">
-                            <text class="font-semibold text-theme-on-surface-variant">{{ $editing && ! $writeBlocked ? 'Cancel' : 'Close' }}</text>
+                            <text class="font-semibold text-theme-on-surface-variant">{{ $confirmingLogout || ($editing && ! $writeBlocked) ? 'Cancel' : 'Close' }}</text>
                         </pressable>
                     </column>
                 </scroll-view>

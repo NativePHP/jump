@@ -25,6 +25,8 @@ final class SuperNativeRenderer
 
     private array $destinations = [];
 
+    private ?string $portraitPath = null;
+
     private function __construct(array $data, ?SuperNativeLive $frame = null)
     {
         $screens = $data['screens'] ?? null;
@@ -48,6 +50,7 @@ final class SuperNativeRenderer
             if (($data['live'] ?? false) !== true || ! isset($this->screens[$frame->screen['path']])) {
                 throw new InvalidArgumentException('Unexpected live preview.');
             }
+            $this->portraitPath = $frame->portraitPath;
             foreach ($frame->actions as $id => $action) {
                 $this->destinations['action:'.$id] = true;
             }
@@ -142,6 +145,9 @@ final class SuperNativeRenderer
                 self::text($input['text'] ?? '', 2000);
             } elseif ($type === 'image') {
                 $src = $input['src'] ?? null;
+                if ($src === 'jump:portrait' && $this->portraitPath !== null) {
+                    continue;
+                }
                 if (! is_string($src) || strlen($src) > 1024 || ! preg_match(self::IMAGE, $src)) {
                     throw new InvalidArgumentException('Invalid preview image.');
                 }
@@ -214,7 +220,7 @@ final class SuperNativeRenderer
             if ($kind === 'text') {
                 $attrs['text'] = $input['text'] ?? '';
             } elseif ($kind === 'image') {
-                $attrs['src'] = $input['src'];
+                $attrs['src'] = $input['src'] === 'jump:portrait' ? $this->portraitPath : $input['src'];
                 $attrs['fit'] = 'cover';
             } elseif ($kind === 'icon') {
                 foreach (['name', 'ios', 'android'] as $key) {

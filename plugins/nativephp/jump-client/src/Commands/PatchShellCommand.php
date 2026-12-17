@@ -95,6 +95,8 @@ class PatchShellCommand extends NativePluginHookCommand
 
     private function patchIos(): int
     {
+        $this->patchIosProfilePicker();
+
         // This scanner can now receive one-time project credentials. The
         // upstream plugin prints both the scan and its full event payload.
         // Omit those debug lines each time the iOS plugin is regenerated.
@@ -159,6 +161,103 @@ class PatchShellCommand extends NativePluginHookCommand
         $this->info('jump-client: applied iOS event fork to NativeElementBridge.swift.');
 
         return self::SUCCESS;
+    }
+
+    /** Jump's Live controls already present a sheet. Keep ordinary plugin calls unchanged. */
+    private function patchIosProfilePicker(): void
+    {
+        $file = $this->buildPath().'/NativePHP/Bridge/Plugins/Camera/CameraFunctions.swift';
+        if (! is_file($file)) {
+            return;
+        }
+        $src = file_get_contents($file);
+        if (str_contains($src, 'private enum JumpProfilePicker')) {
+            return;
+        }
+
+        // Match the installed camera plugin precisely. Never write a partial
+        // patch if an upstream update moves the delegate or changes its API.
+        $changes = [
+            'import PhotosUI' => "import PhotosUI\nimport ImageIO",
+            "picker.delegate = CameraPhotoDelegate.shared\n                rootVC.present(picker, animated: true)" => "picker.delegate = CameraPhotoDelegate.shared\n                JumpProfilePicker.present(picker, from: rootVC, id: id)",
+            "picker.delegate = self\n\n        rootVC.present(picker, animated: true)" => "picker.delegate = self\n\n        JumpProfilePicker.present(picker, from: rootVC, id: id)",
+            'configuration.preferredAssetRepresentationMode = .current' => 'configuration.preferredAssetRepresentationMode = JumpProfilePicker.matches(id) ? .compatible : .current',
+            '    func openGallery(mediaType:' => "    @MainActor\n    func openGallery(mediaType:",
+            'guard let image = info[.originalImage] as? UIImage else {' => "let profile = JumpProfilePicker.matches(pendingPhotoId)\n        guard let image = info[.originalImage] as? UIImage else {",
+            'guard let jpegData = image.jpegData(compressionQuality: 0.9) else {' => 'guard let jpegData = profile ? JumpProfilePicker.jpeg(image) : image.jpegData(compressionQuality: 0.9) else {',
+            "                    print(\"❌ Failed to convert image to JPEG\")\n                    return" => '                    throw CocoaError(.fileWriteUnknown)',
+            'self.copyFileToCache(url: url, index: index, type: "image")' => 'self.copyFileToCache(url: url, index: index, type: "image", profile: JumpProfilePicker.matches(capturedId))',
+            'func copyFileToCache(url: URL, index: Int, type: String, completion:' => 'func copyFileToCache(url: URL, index: Int, type: String, profile: Bool = false, completion:',
+            'let fileExtension = url.pathExtension.isEmpty' => 'let fileExtension = profile ? "jpg" : url.pathExtension.isEmpty',
+            '            try fileManager.copyItem(at: url, to: destinationURL)' => <<<'SWIFT'
+                        if profile {
+                            guard let jpeg = JumpProfilePicker.thumbnail(url) else {
+                                completion(nil)
+                                return
+                            }
+                            try jpeg.write(to: destinationURL, options: .atomic)
+                        } else {
+                            try fileManager.copyItem(at: url, to: destinationURL)
+                        }
+            SWIFT,
+        ];
+        foreach ($changes as $anchor => $replacement) {
+            if (substr_count($src, $anchor) !== 1) {
+                throw new \RuntimeException('jump-client: camera plugin changed. Check the iOS profile picker patch.');
+            }
+            $src = str_replace($anchor, $replacement, $src);
+        }
+        $src .= <<<'SWIFT'
+
+        private enum JumpProfilePicker {
+            static func matches(_ id: String?) -> Bool {
+                id?.hasPrefix("sn-photo-") == true
+            }
+
+            @MainActor
+            static func present(_ picker: UIViewController, from root: UIViewController, id: String?) {
+                var presenter = root
+                if matches(id) {
+                    while let next = presenter.presentedViewController { presenter = next }
+                }
+                presenter.present(picker, animated: true)
+            }
+
+            // Downsample at decode time, including HEIC and mirrored photos.
+            static func thumbnail(_ url: URL) -> Data? {
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 2048
+                ]
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                else { return nil }
+                return jpeg(UIImage(cgImage: image))
+            }
+
+            // Draw onto fresh pixels so neither orientation nor GPS/EXIF
+            // depends on metadata surviving upload.
+            static func jpeg(_ image: UIImage) -> Data? {
+                let size = image.size
+                guard min(size.width, size.height) > 0 else { return nil }
+                let scale = min(image.scale, 2048 / max(size.width, size.height))
+                let output = CGSize(width: max(1, floor(size.width * scale)), height: max(1, floor(size.height * scale)))
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                format.opaque = true
+                let rendered = UIGraphicsImageRenderer(size: output, format: format).image { context in
+                    let bounds = CGRect(origin: .zero, size: output)
+                    UIColor.white.setFill()
+                    context.fill(bounds)
+                    image.draw(in: bounds)
+                }
+                return rendered.jpegData(compressionQuality: 0.88)
+            }
+        }
+
+        SWIFT;
+        file_put_contents($file, $src);
     }
 
     private function patchAndroid(): int

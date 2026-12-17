@@ -1,0 +1,135 @@
+<?php
+
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Native\Mobile\Testing\Native;
+use Native\Mobile\Testing\TestableComponent;
+use NativePHP\JumpClient\Facades\JumpClient;
+
+const AUTH_GRANT_URL = 'https://app.supernative.app/jump';
+
+function appAuthData(bool $signedIn = false): array
+{
+    return [
+        'version' => 1, 'name' => 'Hush', 'home' => '/s8', 'live' => true,
+        'theme' => ['light' => ['primary' => '#0B253C']],
+        'auth' => [
+            'host' => 'hush-demo.laravel.cloud', 'signed_in' => $signedIn,
+            'login' => '/s1', 'register' => null, 'forgot' => '/s3', 'logout' => '/s4',
+        ],
+        'screens' => [
+            ['path' => '/s8', 'name' => 'Contacts', 'nodes' => [['type' => 'text', 'attrs' => ['text' => 'Sample contact']]]],
+            ['path' => '/s1', 'name' => 'Login', 'nodes' => [['type' => 'text', 'attrs' => ['text' => 'Untrusted remote prompt']]]],
+            ['path' => '/s3', 'name' => 'Forgot', 'nodes' => []],
+            ['path' => '/s4', 'name' => 'Log out', 'nodes' => []],
+        ],
+    ];
+}
+
+function appAuthLive(): array
+{
+    $screen = appAuthData(true)['screens'][0];
+    $screen['nodes'] = [
+        ['type' => 'text', 'attrs' => ['text' => 'Private contact']],
+        ['type' => 'pressable', 'to' => 'action:123', 'children' => [['type' => 'text', 'attrs' => ['text' => 'Exit account']]]],
+    ];
+
+    return ['account' => 'Hush user', 'screen' => $screen, 'actions' => [[
+        'id' => 123, 'key' => 'logout', 'method' => 'LOGOUT', 'label' => 'Sign out of app',
+        'revision' => hash('sha256', 'exit'), 'fields' => [],
+    ]]];
+}
+
+function appAuthVisit(mixed $relay, mixed $accounts = null, mixed $live = null): TestableComponent
+{
+    Http::preventStrayRequests();
+    Http::fake([
+        AUTH_GRANT_URL.'/claim' => Http::response(['token' => str_repeat('e', 64), 'expires_at' => now()->addMinutes(20)->toIso8601String()]),
+        AUTH_GRANT_URL.'/relay' => $relay,
+        AUTH_GRANT_URL.'/auth' => $accounts ?? Http::response([], 422),
+        AUTH_GRANT_URL.'/live' => $live ?? Http::response(appAuthLive()),
+        '*' => Http::response('', 404),
+    ]);
+    app()->instance('jump.pending-supernative', str_repeat('A', 64));
+
+    return Native::visit('/supernative');
+}
+
+function appAuthRequests(string $endpoint = 'auth'): array
+{
+    return Http::recorded(fn (Request $request) => $request->url() === AUTH_GRANT_URL.'/'.$endpoint)
+        ->map(fn (array $pair) => $pair[0])->values()->all();
+}
+
+test('a signed-out preview presents only local app-specific inputs and sends credentials on explicit sign-in', function () {
+    JumpClient::shouldReceive('capturePreview')->never();
+    $relay = Http::sequence()->push(appAuthData(), 200, ['ETag' => '"'.hash('sha256', 'initial').'"'])
+        ->push('', 304)->push(appAuthData(true));
+    $preview = appAuthVisit($relay, Http::response(['signed_in' => true]))
+        ->assertSee('Hush')->assertSee('hush-demo.laravel.cloud')->assertSee('Sign in')
+        ->assertDontSee('Comment')->assertDontSee('Live')->assertDontSee('Sample contact')
+        ->assertDontSee('Untrusted remote prompt')->assertDontSee('Private contact')
+        ->assertElement('bare_text_input', fn ($node) => ($node['props']['ref'] ?? '') === 'app-password' && $node['props']['secure'])
+        ->call('openComment')->call('openLive')->call('go', '/s8')->call('openAction', 123)->call('refreshLive')
+        ->input('app-email', 'demo@example.test')->input('app-password', 'password-test')
+        ->firePoll('refreshPreview');
+    expect(appAuthRequests())->toBeEmpty()->and(appAuthRequests('live'))->toBeEmpty()
+        ->and(json_encode($preview->tree()))->not->toContain('demo@example.test', 'password-test', str_repeat('e', 64));
+    $generation = $preview->instance()->render()->getData()['authGeneration'];
+    $preview->tap('Sign in')->assertSee('Private contact')->assertSee('Comment')->assertSee('Live')
+        ->assertMissingElement('bare_text_input')->call('submitAuth', $generation);
+    expect(appAuthRequests())->toHaveCount(1)->and(appAuthRequests('live'))->toHaveCount(1);
+    $request = appAuthRequests()[0];
+    expect($request->method())->toBe('POST')
+        ->and($request->header('Authorization'))->toBe(['Bearer '.str_repeat('e', 64)])
+        ->and($request->data())->toMatchArray(['mode' => 'login', 'email' => 'demo@example.test', 'password' => 'password-test'])
+        ->and($request->data()['request_id'])->toMatch('/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/D')
+        ->and(appAuthRequests('relay')[1]->header('X-Jump-Screen'))->toBe(['/s1'])
+        ->and(appAuthRequests('relay')[2]->header('If-None-Match'))->toBeEmpty()
+        ->and(appAuthRequests('relay')[2]->header('X-Jump-Screen'))->toBeEmpty()
+        ->and(appAuthRequests('live')[0]->data())->toBe(['screen' => '/s8']);
+    Http::assertSentCount(6);
+});
+
+test('creating an account works without a designed registration screen and requires explicit complete details', function () {
+    $preview = appAuthVisit(Http::sequence()->push(appAuthData())->push(appAuthData(true)), Http::response(['signed_in' => true]))
+        ->input('app-password', 'old password')->tap('Create account')->assertSee('Name')
+        ->input('app-email', 'test@example.test')->tap('Create account')->assertSee('Enter your name.')
+        ->input('app-name', '  Jamie  ')->tap('Create account')->assertSee('Choose a password')
+        ->input('app-password', '1234567')->tap('Create account')->assertSee('Choose a password');
+    expect(appAuthRequests())->toBeEmpty();
+    $preview->input('app-password', ' A secure test ');
+    $preview->tap('Create account')->assertSee('Private contact');
+    expect(appAuthRequests()[0]->data())->toMatchArray([
+        'mode' => 'register', 'name' => 'Jamie', 'email' => 'test@example.test', 'password' => ' A secure test ',
+    ]);
+});
+
+test('password reset sends only the typed email and returns to a clean login', function () {
+    $preview = appAuthVisit(Http::response(appAuthData()), Http::response(['signed_in' => false, 'sent' => true]))
+        ->input('app-password', 'not-to-be-sent')->tap('Forgot password?')->assertSee('Reset password')
+        ->input('app-email', 'invalid')->tap('Send reset link')->assertSee('Enter a valid email address.')
+        ->input('app-email', 'reset@example.test')->tap('Send reset link')->assertSee('Check your email')
+        ->assertSee('Forgot password?')->tap('Sign in')->assertSee('Enter a valid email address.');
+    expect(appAuthRequests())->toHaveCount(1)->and(appAuthRequests('live'))->toBeEmpty();
+    $payload = appAuthRequests()[0]->data();
+    expect($payload)->toBe(['mode' => 'forgot', 'request_id' => $payload['request_id'], 'email' => 'reset@example.test'])
+        ->and(json_encode($preview->tree()))->not->toContain('reset@example.test', 'not-to-be-sent');
+});
+
+test('the live menu and bound logout actions ask first and wipe the protected screen after confirmation', function (string $how) {
+    $preview = appAuthVisit(Http::sequence()->push(appAuthData(true))->push(appAuthData()),
+        Http::response(['signed_in' => false]))->assertSee('Private contact')
+        ->tap('Live')->tap('Log out')->assertSee('Confirm log out')->tap('Cancel')->assertSee('Private contact');
+    match ($how) {
+        'menu' => $preview->tap('Live')->tap('Log out'),
+        'path' => $preview->call('go', '/s4'),
+        'action' => $preview->tap('Exit account'),
+    };
+    expect(appAuthRequests())->toBeEmpty();
+    $preview->tap('Confirm log out')->assertSee('Sign in')->assertDontSee('Private contact')->assertDontSee('Hush user')
+        ->assertDontSee('Comment')->call('openLive')->call('go', '/s8')->call('sendAction');
+    $payload = appAuthRequests()[0]->data();
+    expect($payload)->toBe(['mode' => 'logout', 'request_id' => $payload['request_id']])
+        ->and(appAuthRequests('action'))->toBeEmpty()->and(appAuthRequests('live'))->toHaveCount(1);
+})->with(['menu', 'path', 'action']);

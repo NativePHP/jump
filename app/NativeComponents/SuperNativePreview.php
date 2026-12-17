@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\NativeComponents;
 
+use App\NativeComponents\Concerns\HandlesSuperNativeAuth;
+use App\NativeComponents\Concerns\HandlesSuperNativePhoto;
 use App\Support\SuperNativeLive;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\ConnectionException;
@@ -19,6 +21,9 @@ use Throwable;
 
 final class SuperNativePreview extends NativeComponent
 {
+    use HandlesSuperNativeAuth;
+    use HandlesSuperNativePhoto;
+
     // The QR carries a single-use ticket. It can never choose a host or a route.
     private const BASE = 'https://app.supernative.app/jump';
 
@@ -63,6 +68,8 @@ final class SuperNativePreview extends NativeComponent
     private ?array $attempt = null;
 
     private int $sentUntil = 0;
+
+    private bool $editSent = false;
 
     private ?SuperNativeLive $frame = null;
 
@@ -197,10 +204,18 @@ final class SuperNativePreview extends NativeComponent
             }
             $previousTag = $this->etag;
             SuperNativeRenderer::validate($data);
+            $this->acceptAuth($data);
             $this->updating = false;
             $this->snapshot = $data;
             $etag = $response->header('ETag');
             $this->etag = is_string($etag) && preg_match('/^"[a-f0-9]{64}"$/D', $etag) ? $etag : null;
+            $this->missed = 0;
+            $this->message = null;
+            if ($this->needsAuth()) {
+                $this->current = $data['auth'][$this->authMode] ?? '';
+
+                return;
+            }
             $paths = array_column($data['screens'], 'path');
             if ($this->commentTarget && ! in_array($this->commentTarget['path'], $paths, true)) {
                 $this->screenRemoved();
@@ -209,9 +224,11 @@ final class SuperNativePreview extends NativeComponent
                 $this->current = $data['home'];
             }
             $this->history = array_values(array_intersect($this->history, $paths));
-            $this->missed = 0;
-            $this->message = null;
-            if (($data['live'] ?? false) && ($resuming || $this->etag === null || $this->etag !== $previousTag)) {
+            if ($this->checkingAccess) {
+                // A protected API denied access but the grant is still signed
+                // in. Do not recursively repeat that read on another 403.
+                $this->readError = 'This account does not have access. Refresh or log out from Live.';
+            } elseif (($data['live'] ?? false) && ($resuming || $this->etag === null || $this->etag !== $previousTag)) {
                 $this->loadLive();
             }
         } catch (ConnectionException) {
@@ -232,7 +249,12 @@ final class SuperNativePreview extends NativeComponent
 
             return;
         }
-        if ($this->commentTarget !== null || $this->liveOpen) {
+        if ($this->commentTarget !== null || $this->liveOpen || $this->needsAuth()) {
+            return;
+        }
+        if ($this->authHost !== null && $destination === ($this->snapshot['auth']['logout'] ?? null)) {
+            $this->requestLogout();
+
             return;
         }
         if ($this->frame && preg_match('/^action:([1-9][0-9]{0,18})$/D', $destination, $match)) {
@@ -274,7 +296,7 @@ final class SuperNativePreview extends NativeComponent
             return false;
         }
 
-        return ! $this->updating;
+        return ! $this->updating && ! $this->needsAuth();
     }
 
     // Keep live content separate from the sample snapshot. A failed load must
@@ -288,6 +310,11 @@ final class SuperNativePreview extends NativeComponent
         $this->readError = null;
         try {
             $response = $this->request($this->token)->post(self::BASE.'/live', ['screen' => $this->current]);
+            if ($response->status() === 403 && $this->authHost !== null) {
+                $this->reloadAccount(true);
+
+                return;
+            }
             if (in_array($response->status(), [401, 404, 410], true)) {
                 $this->endPreview('The live preview ended. Scan a new code to reconnect.');
 
@@ -311,6 +338,7 @@ final class SuperNativePreview extends NativeComponent
         }
         // Never retarget a form that was open when the design changed.
         if ($this->editing && ! $this->sameTarget()) {
+            $this->resetPhoto();
             $this->writeBlocked = true;
             $this->writeError = 'This action is no longer available. Close and refresh before continuing.';
         }
@@ -325,7 +353,7 @@ final class SuperNativePreview extends NativeComponent
 
     public function refreshLive(): void
     {
-        if (! $this->updating && ! $this->editing && ! $this->commentTarget) {
+        if (! $this->updating && ! $this->editing && ! $this->commentTarget && ! $this->logoutTarget) {
             $this->closeLive();
             $this->loadLive();
         }
@@ -333,6 +361,10 @@ final class SuperNativePreview extends NativeComponent
 
     public function closeLive(): void
     {
+        $this->resetPhoto();
+        if ($this->logoutTarget !== null) {
+            $this->resetAuthForm();
+        }
         $this->liveOpen = $this->writeBlocked = false;
         $this->editing = $this->review = $this->writeAttempt = null;
         $this->inputs = [];
@@ -341,7 +373,12 @@ final class SuperNativePreview extends NativeComponent
 
     public function openAction(int $id): void
     {
-        if (! $this->liveSession() || $this->commentTarget || $this->editing || ! isset($this->frame->actions[$id])) {
+        if (! $this->liveSession() || $this->commentTarget || $this->editing || $this->logoutTarget || ! isset($this->frame->actions[$id])) {
+            return;
+        }
+        if ($this->frame->actions[$id]['method'] === 'LOGOUT') {
+            $this->requestLogout();
+
             return;
         }
         $this->liveOpen = true;
@@ -349,7 +386,7 @@ final class SuperNativePreview extends NativeComponent
             'path' => $this->current, 'name' => $this->frame->screen['name'],
             'account' => $this->frame->account, 'action' => $this->frame->actions[$id],
         ];
-        if (! $this->editing['action']['fields']) {
+        if ($this->editing['action']['method'] !== 'PHOTO' && ! $this->editing['action']['fields']) {
             $this->reviewAction();
         }
     }
@@ -372,7 +409,7 @@ final class SuperNativePreview extends NativeComponent
 
     public function reviewAction(): void
     {
-        if (! $this->liveSession() || ! $this->sameTarget() || $this->writeBlocked || $this->review !== null) {
+        if (! $this->liveSession() || ! $this->sameTarget() || $this->writeBlocked || $this->review !== null || $this->editing['action']['method'] === 'PHOTO') {
             return;
         }
         try {
@@ -393,7 +430,7 @@ final class SuperNativePreview extends NativeComponent
 
     public function sendAction(): void
     {
-        if (! $this->liveSession() || ! $this->sameTarget() || $this->writeBlocked || $this->review === null) {
+        if (! $this->liveSession() || ! $this->sameTarget() || $this->writeBlocked || $this->review === null || $this->editing['action']['method'] === 'PHOTO') {
             return;
         }
         $action = $this->editing['action'];
@@ -421,6 +458,11 @@ final class SuperNativePreview extends NativeComponent
 
                 return;
             }
+            if ($response->status() === 403 && $this->authHost !== null) {
+                $this->reloadAccount(true);
+
+                return;
+            }
             if (in_array($response->status(), [403, 409], true)) {
                 $this->closeLive();
                 $this->frame = null;
@@ -444,6 +486,9 @@ final class SuperNativePreview extends NativeComponent
 
     private function screenName(): string
     {
+        if ($this->needsAuth()) {
+            return self::AUTH_PAGES[$this->authMode];
+        }
         if ($this->frame) {
             return trim($this->frame->screen['name']);
         }
@@ -458,7 +503,7 @@ final class SuperNativePreview extends NativeComponent
 
     public function openComment(): void
     {
-        if ($this->updating || $this->sendingComment || $this->commentTarget !== null || $this->liveOpen || $this->readError || ! $this->snapshot || ! $this->token) {
+        if ($this->updating || $this->needsAuth() || $this->sendingComment || $this->commentTarget !== null || $this->liveOpen || $this->readError || ! $this->snapshot || ! $this->token) {
             return;
         }
         if ($this->expires <= time()) {
@@ -501,7 +546,7 @@ final class SuperNativePreview extends NativeComponent
 
     public function sendComment(): void
     {
-        if (! $this->commentTarget || ! $this->token || $this->screenUnavailable || $this->sendingComment || $this->updating
+        if (! $this->commentTarget || ! $this->token || $this->screenUnavailable || $this->sendingComment || $this->updating || $this->needsAuth()
             || $this->commentTarget['path'] !== $this->current) {
             return;
         }
@@ -537,13 +582,20 @@ final class SuperNativePreview extends NativeComponent
                 $request->attach('screenshot', $this->screenshot, 'preview.jpg', ['Content-Type' => 'image/jpeg']);
             }
             $response = $request->post(self::BASE.'/feedback', [
+                'intent' => 'edit',
                 'screen' => $this->commentTarget['path'],
                 'comment' => $text,
                 'request_id' => $this->attempt['id'],
             ]);
             if (in_array($response->status(), [200, 201], true) && is_array($response->json())) {
+                $this->editSent = $response->json('edit') === true;
                 $this->closeComment();
                 $this->sentUntil = time() + 5;
+
+                return;
+            }
+            if ($response->status() === 403 && $this->authHost !== null) {
+                $this->reloadAccount(true);
 
                 return;
             }
@@ -563,6 +615,7 @@ final class SuperNativePreview extends NativeComponent
                 return;
             }
             $this->commentError = match ($response->status()) {
+                402 => 'This edit needs more SuperNative credits. Your comment is still here.',
                 422 => 'Check your comment and attachment, then try again.',
                 429 => 'Too many comments. Wait a minute and try again.',
                 default => 'Couldn’t confirm delivery. Try sending again.',
@@ -574,17 +627,23 @@ final class SuperNativePreview extends NativeComponent
         }
     }
 
-    private function endPreview(?string $message = null): void
+    private function clearAccountContent(): void
     {
         $this->closeLive();
         $this->frame = $this->readError = null;
         $this->savedUntil = 0;
         $this->closeComment();
         $this->sentUntil = 0;
-        $this->token = $this->etag = $this->snapshot = null;
         $this->current = '';
         $this->updating = false;
         $this->history = [];
+    }
+
+    private function endPreview(?string $message = null): void
+    {
+        $this->clearAccountContent();
+        $this->resetAuthForm();
+        $this->authHost = $this->token = $this->etag = $this->snapshot = null;
         $this->message = $message;
     }
 
@@ -603,12 +662,15 @@ final class SuperNativePreview extends NativeComponent
     public function render(): View
     {
         return view('native.supernative', [
+            ...$this->authView(),
+            'photoPath' => $this->photoPath, 'photoBusy' => $this->photoBusy(),
             'data' => $this->snapshot, 'path' => $this->current,
             'updating' => $this->updating, 'screenName' => $this->screenName(), 'sendingComment' => $this->sendingComment,
             'message' => $this->message, 'canGoBack' => (bool) $this->history,
             'commentTarget' => $this->commentTarget, 'hasScreenshot' => $this->screenshot !== null,
             'commentError' => $this->commentError, 'screenUnavailable' => $this->screenUnavailable,
             'commentSent' => $this->sentUntil > time(),
+            'editSent' => $this->editSent,
             'frame' => $this->frame, 'liveOpen' => $this->liveOpen, 'readError' => $this->readError,
             'editing' => $this->editing, 'inputs' => $this->inputs, 'review' => $this->review,
             'writeError' => $this->writeError, 'writeBlocked' => $this->writeBlocked,

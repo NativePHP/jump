@@ -14,7 +14,56 @@ final readonly class SuperNativeLive
 
     private const SENSITIVE = '/pass[\s_-]?(?:word|wd|phrase|code)|secret|(?:api|private)[\s_-]?key|token|credential|bearer|authorization|\b(?:auth|pin|otp|mfa)\b/i';
 
-    private function __construct(public array $screen, public string $account, public array $actions) {}
+    private function __construct(
+        public array $screen,
+        public string $account,
+        public array $actions,
+        public ?string $portraitPath,
+    ) {}
+
+    public function __destruct()
+    {
+        if ($this->portraitPath !== null) {
+            @unlink($this->portraitPath);
+        }
+    }
+
+    /** This directory is supplied by the NativePHP shell on iOS and Android. */
+    public static function tempDirectory(): string
+    {
+        $root = getenv('NATIVEPHP_TEMPDIR');
+        if (! is_string($root) || ! str_starts_with($root, '/') || ! ($directory = realpath($root)) || ! is_dir($directory)) {
+            throw new InvalidArgumentException('No private photo directory.');
+        }
+
+        return $directory;
+    }
+
+    /** Native image elements resolve absolute device paths. Never accept one from the API. */
+    private static function portrait(mixed $encoded): ?string
+    {
+        if ($encoded === null) {
+            return null;
+        }
+        if (! is_string($encoded) || strlen($encoded) > 273068 || ! ($jpeg = base64_decode($encoded, true))
+            || strlen($jpeg) > 204800 || ! str_starts_with($jpeg, "\xff\xd8\xff") || ! str_ends_with($jpeg, "\xff\xd9")) {
+            throw new InvalidArgumentException('Invalid profile image.');
+        }
+        $size = @getimagesizefromstring($jpeg);
+        if (! $size || $size[2] !== IMAGETYPE_JPEG || min($size[0], $size[1]) < 1 || max($size[0], $size[1]) > 2048) {
+            throw new InvalidArgumentException('Invalid profile image.');
+        }
+        $directory = self::tempDirectory();
+        $path = @tempnam($directory, 'jump-profile-');
+        if ($path === false || dirname($path) !== $directory || @file_put_contents($path, $jpeg) !== strlen($jpeg)) {
+            if ($path !== false) {
+                @unlink($path);
+            }
+            throw new InvalidArgumentException('Cannot display this profile image.');
+        }
+
+        return $path;
+    }
 
     public static function fromResponse(array $snapshot, string $path, array $payload): self
     {
@@ -34,7 +83,8 @@ final readonly class SuperNativeLive
                 || ! is_string($action['key'] ?? null) || ! preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $action['key'])
                 || ! is_string($action['revision'] ?? null) || ! preg_match('/^[a-f0-9]{64}$/D', $action['revision'])
                 || ! self::label($action['label'] ?? null, 80)
-                || ! in_array($action['method'] ?? null, ['POST', 'PATCH', 'PUT', 'DELETE'], true)
+                || ! in_array($action['method'] ?? null, ['POST', 'PATCH', 'PUT', 'DELETE', 'PHOTO', 'LOGOUT'], true)
+                || (in_array($action['method'], ['PHOTO', 'LOGOUT'], true) && $fields !== [])
                 || ! is_array($fields) || ! array_is_list($fields) || count($fields) > 30) {
                 throw new InvalidArgumentException('Invalid live action.');
             }
@@ -59,7 +109,7 @@ final readonly class SuperNativeLive
             }
             $allowed[$id] = $action;
         }
-        $frame = new self($screen, $account, $allowed);
+        $frame = new self($screen, $account, $allowed, self::portrait($payload['portrait'] ?? null));
         SuperNativeRenderer::validateLive($snapshot, $frame);
 
         return $frame;
