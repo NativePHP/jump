@@ -62,6 +62,21 @@ it('renders inside Jump without changing the theme or replacing the shell contro
     expect($next['children'][0]['on_press'])->toBe($registry->expressions()["go('back')"]);
 });
 
+it('allows only a bottom anchor on a vertical preview scroller', function () {
+    $this->preview['screens'][1]['nodes'] = [
+        ['type' => 'scroll_view', 'attrs' => ['scroll_anchor' => 'bottom']],
+        ['type' => 'scroll_view', 'attrs' => ['scroll_anchor' => 'bottom', 'horizontal' => true]],
+        ['type' => 'scroll_view', 'attrs' => ['scroll_anchor' => 'elsewhere']],
+        ['type' => 'row', 'attrs' => ['scroll_anchor' => 'bottom']],
+    ];
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s2'))->toArray(new CallbackRegistry);
+    [$chat, $carousel, $invalid, $row] = $tree['children'];
+    expect($chat['props']['scroll_anchor'])->toBe('bottom')
+        ->and($carousel['props']['scroll_anchor'] ?? null)->toBeNull()
+        ->and($invalid['props']['scroll_anchor'] ?? null)->toBeNull()
+        ->and($row['props']['scroll_anchor'] ?? null)->toBeNull();
+});
+
 it('keeps text literal and ignores remote callback, device and template instructions', function () {
     $literal = '<?php abort(500) ?> {{ 2+2 }}';
     $this->preview['screens'][1]['nodes'] = [[

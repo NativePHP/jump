@@ -221,6 +221,8 @@ final class SuperNativeRenderer
             if (in_array($kind, self::CONTAINERS, true)) {
                 if ($kind === 'scroll_view' && ($input['horizontal'] ?? null) === true) {
                     $attrs['horizontal'] = true;
+                } elseif ($kind === 'scroll_view' && ($input['scroll_anchor'] ?? null) === 'bottom') {
+                    $attrs['scroll-anchor'] = 'bottom';
                 }
                 if ($kind === 'pressable') {
                     $attrs['_press'] = "go('{$node['to']}')";
