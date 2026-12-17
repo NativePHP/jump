@@ -6,15 +6,15 @@
             </pressable>
         @endif
         <column class="flex-1">
-            <text class="text-xs font-bold text-theme-primary">{{ $commentSent ? 'Comment sent' : ($saved ? 'Saved' : ($data && $message ? $message : 'SUPERNATIVE')) }}</text>
-            <text class="text-sm font-semibold text-theme-on-surface">{{ \Illuminate\Support\Str::limit($data['name'] ?? 'Preview', ($data['live'] ?? false) ? 13 : 22) }}</text>
+            <text :max-lines="1" class="text-xs font-bold text-theme-primary">{{ $updating ? 'Updating…' : ($commentSent ? 'Comment sent' : ($saved ? 'Saved' : ($message && $data ? $message : ($data['name'] ?? 'SUPERNATIVE')))) }}</text>
+            <text :max-lines="1" class="text-sm font-semibold text-theme-on-surface">{{ $screenName ?: 'Preview' }}</text>
         </column>
-        @if ($data['live'] ?? false)
+        @if (($data['live'] ?? false) && ! $updating)
             <pressable @press="openLive" class="px-3 py-3 rounded-full bg-theme-surface-variant">
                 <text class="text-sm font-bold text-theme-primary">Live</text>
             </pressable>
         @endif
-        @if ($data && ! $readError)
+        @if ($data && ! $readError && ! $updating)
             <pressable ref="supernative-capture-preview" @press="openComment" class="px-3 py-3 rounded-full bg-theme-primary">
                 <text class="text-sm font-semibold text-theme-on-primary">Comment</text>
             </pressable>
@@ -60,7 +60,12 @@
                     @if ($commentError)
                         <text class="text-sm text-theme-destructive">{{ $commentError }}</text>
                     @endif
-                    @if (! $screenUnavailable)
+                    @if ($updating)
+                        <text class="text-sm text-theme-on-surface-variant">This screen is updating. Your comment will stay here until it's ready.</text>
+                    @elseif ($sendingComment)
+                        <text class="text-sm text-theme-on-surface-variant">Sending comment…</text>
+                    @elseif (! $screenUnavailable)
+                        <text class="text-sm text-theme-on-surface-variant">This goes to the project chat. To make a change, choose Use as edit in SuperNative.</text>
                         <pressable @press="sendComment" class="w-full py-4 items-center rounded-2xl bg-theme-primary">
                             <text class="font-semibold text-theme-on-primary">{{ $includeScreenshot ? 'Send with screenshot' : 'Send comment' }}</text>
                         </pressable>
@@ -83,7 +88,9 @@
                                 <text class="text-lg font-semibold text-theme-on-surface">{{ $editing['name'] ?? $frame->screen['name'] }}</text>
                             </column>
                         @endif
-                        @if (! $editing)
+                        @if ($updating)
+                            <text class="text-sm text-theme-on-surface-variant">Updating this screen. Live actions will return when it's ready.</text>
+                        @elseif (! $editing)
                             @if ($readError)
                                 <text class="text-theme-destructive">{{ $readError }}</text>
                             @endif

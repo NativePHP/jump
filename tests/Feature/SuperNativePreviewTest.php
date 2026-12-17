@@ -108,11 +108,22 @@ function liveJumpScreen(string $text = 'Current events', int $index = 0): array
     ];
 }
 
+function liveJumpSnapshot(): array
+{
+    $snapshot = [...jumpPreviewSnapshot(), 'live' => true];
+    // A screen name also appears in the header. Use separate sample content
+    // to detect stale content without mistaking the header for a sample.
+    $snapshot['screens'][0]['nodes'][0]['attrs']['text'] = 'Sample list';
+    $snapshot['screens'][1]['nodes'][0]['attrs']['text'] = 'Sample detail';
+
+    return $snapshot;
+}
+
 function liveJumpPreview(mixed $live, mixed $writes = null, mixed $frames = null): TestableComponent
 {
     Http::fake([
         JUMP_PREVIEW_API.'/claim' => Http::response(['token' => str_repeat('d', 64), 'expires_at' => now()->addMinutes(20)->toIso8601String()]),
-        JUMP_PREVIEW_API.'/relay' => $frames ?? Http::response([...jumpPreviewSnapshot(), 'live' => true]),
+        JUMP_PREVIEW_API.'/relay' => $frames ?? Http::response(liveJumpSnapshot()),
         JUMP_PREVIEW_API.'/live' => $live,
         JUMP_PREVIEW_API.'/action' => $writes ?? Http::response(['saved' => true]),
         JUMP_PREVIEW_API.'/feedback' => Http::response(['saved' => true]),
@@ -293,7 +304,10 @@ test('a removed screen never retargets a draft to the new home', function () {
 });
 
 test('feedback errors preserve input and the user can retry after correcting it', function () {
-    feedbackPreview(Http::sequence()->pushStatus(422)->pushStatus(429)->pushStatus(409))
+    $next = jumpPreviewSnapshot();
+    $next['screens'] = [['path' => '/s1', 'name' => 'Home', 'nodes' => []]];
+    feedbackPreview(Http::sequence()->pushStatus(422)->pushStatus(429)->pushStatus(409),
+        Http::sequence()->push(jumpPreviewSnapshot())->push($next))
         ->tap('Comment')->input('comment', 'Try this')->tap('Send comment')
         ->assertSee('Check your comment and attachment, then try again.')->assertSet('comment', 'Try this')
         ->input('comment', 'Updated')->tap('Send comment')->assertSee('Too many comments. Wait a minute and try again.')
@@ -301,6 +315,97 @@ test('feedback errors preserve input and the user can retry after correcting it'
         ->assertDontSee('Send comment')->call('sendComment');
     $ids = array_map(fn ($req) => array_column($req->data(), 'contents', 'name')['request_id'], feedbackRequests());
     expect($ids)->toHaveCount(3)->and($ids[1])->toBe($ids[2])->not->toBe($ids[0]);
+});
+
+test('an edit keeps the visible screen and history until the ready replacement arrives', function () {
+    $initial = '"'.hash('sha256', 'before').'"';
+    $preview = feedbackPreview(Http::response(['id' => 12]), Http::sequence()
+        ->push(jumpPreviewSnapshot(), 200, ['ETag' => $initial])
+        ->push(['updating' => true], 202, ['ETag' => '"'.hash('sha256', 'transient').'"'])
+        ->push(['updating' => true], 202)
+        ->push(jumpPreviewSnapshot('Updated event'), 200, ['ETag' => '"'.hash('sha256', 'after').'"'])
+        ->push('', 304));
+    $view = fn () => $preview->instance()->render()->getData();
+    $preview->firePoll('refreshPreview')->assertSee('Updating…')->assertSee('Morning swim')->assertDontSee('Upcoming events')
+        ->call('openComment')->assertMissingElement('bare_text_input');
+    expect($view())->toMatchArray(['screenName' => 'Morning swim', 'updating' => true, 'path' => '/s2']);
+    $preview->firePoll('refreshPreview')->assertSee('Morning swim')
+        ->firePoll('refreshPreview')->assertSee('Updated event')->assertDontSee('Upcoming events')->assertDontSee('Updating…');
+    expect($view())->toMatchArray(['screenName' => 'Updated event', 'updating' => false, 'path' => '/s2']);
+    $preview->tap('Back')->firePoll('refreshPreview')->assertSee('Upcoming events');
+    $polls = liveJumpRequests('relay');
+    expect(array_map(fn ($read) => $read->header('X-Jump-Screen'), $polls))
+        ->toBe([[], ['/s2'], ['/s2'], ['/s2'], ['/s1']])
+        ->and(array_map(fn ($read) => $read->header('If-None-Match'), array_slice($polls, 1, 3)))
+        ->toBe([[$initial], [$initial], [$initial]]);
+});
+
+test('a comment racing an edit waits for recovery, preserving the original target and attachment', function () {
+    JumpClient::shouldReceive('capturePreview')->once()->andReturn('private-jpeg');
+    $preview = feedbackPreview(Http::sequence()->pushStatus(409)->push(['id' => 1], 201),
+        Http::sequence()->push(jumpPreviewSnapshot(), 200, ['ETag' => '"'.hash('sha256', 'stable').'"'])
+            ->push(['updating' => true], 202)->push('', 304));
+    $view = fn () => $preview->instance()->render()->getData();
+    $preview->tap('Comment')->input('comment', 'Keep the link')->toggle('includeScreenshot', true)
+        ->tap('Send with screenshot')->assertDontSee('This screen is no longer available.')->assertDontSee('Send with screenshot')
+        ->assertSet('comment', 'Keep the link')->assertSet('includeScreenshot', true)
+        ->call('go', 'back')->call('sendComment');
+    expect(feedbackRequests())->toHaveCount(1)
+        ->and($view())->toMatchArray(['path' => '/s2', 'updating' => true, 'hasScreenshot' => true, 'sendingComment' => false]);
+    $preview->firePoll('refreshPreview')->assertSee('Morning swim')->assertDontSee('Updating…');
+    expect($view()['updating'])->toBeFalse()->and(feedbackRequests())->toHaveCount(1);
+    $preview->tap('Send with screenshot')->assertSee('Comment sent')->call('sendComment')
+        ->assertSet('includeScreenshot', false)->assertSet('comment', '');
+    expect($view())->toMatchArray(['hasScreenshot' => false, 'sendingComment' => false, 'commentTarget' => null]);
+    $payloads = array_map(fn ($request) => array_column($request->data(), 'contents', 'name'), feedbackRequests());
+    expect($payloads)->toHaveCount(2)->and($payloads[1]['request_id'])->toBe($payloads[0]['request_id'])
+        ->and($payloads[1]['screen'])->toBe('/s2');
+});
+
+test('a comment only submits once while in flight and dismissing another draft drops its photo', function () {
+    JumpClient::shouldReceive('capturePreview')->twice()->andReturn('private-jpeg');
+    $sending = false;
+    $preview = feedbackPreview(function () use (&$preview, &$sending) {
+        if (! $sending) {
+            $sending = $preview->instance()->render()->getData()['sendingComment'];
+            if ($sending) {
+                $preview->instance()->sendComment();
+            }
+        }
+
+        return Http::response(['id' => 27], 201);
+    });
+    $preview->tap('Comment')->input('comment', 'Adjust the text')->toggle('includeScreenshot', true)
+        ->tap('Send with screenshot')->assertSee('Comment sent')->tap('Comment')
+        ->toggle('includeScreenshot', true)->dismissSheet('closeComment')->assertSet('includeScreenshot', false);
+    expect($sending)->toBeTrue()->and(feedbackRequests())->toHaveCount(1)
+        ->and($preview->instance()->render()->getData())->toMatchArray(['sendingComment' => false, 'hasScreenshot' => false]);
+});
+
+test('revocation during an edit clears the retained preview and attachment and stops polling', function (int $status) {
+    JumpClient::shouldReceive('capturePreview')->once()->andReturn('private-jpeg');
+    $preview = feedbackPreview(Http::response(['id' => 27]),
+        Http::sequence()->push(jumpPreviewSnapshot())->push(['updating' => true], 202)->pushStatus($status))
+        ->tap('Comment')->input('comment', 'Draft')->toggle('includeScreenshot', true)
+        ->firePoll('refreshPreview')->assertSee('Morning swim')
+        ->firePoll('refreshPreview')->assertSee('Return to Jump')->assertDontSee('Morning swim')
+        ->assertSet('comment', '')->assertSet('includeScreenshot', false)->call('sendComment')->firePoll('refreshPreview');
+    expect(feedbackRequests())->toBeEmpty()->and(liveJumpRequests('relay'))->toHaveCount(3)
+        ->and($preview->instance()->render()->getData())->toMatchArray(['updating' => false, 'screenName' => '', 'hasScreenshot' => false]);
+})->with([401, 403, 404, 410]);
+
+test('live writes stay paused during a builder edit and are revalidated on recovery', function () {
+    $frames = Http::sequence()->push(liveJumpSnapshot(), 200, ['ETag' => '"'.hash('sha256', 'before').'"'])
+        ->push(['updating' => true], 202)->push('', 304);
+    $changed = liveJumpScreen('New data');
+    $changed['actions'][0]['revision'] = hash('sha256', 'replacement');
+    $preview = liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push($changed), null, $frames)
+        ->tap('Update event')->input('live-field-0', 'Evening swim')->tap('Review changes')
+        ->firePoll('refreshPreview')->assertSee('Current events')->call('sendAction')->call('refreshLive');
+    expect(liveJumpRequests('live'))->toHaveCount(1)->and(liveJumpRequests())->toBeEmpty();
+    $preview->firePoll('refreshPreview')->assertSee('New data')->call('sendAction')
+        ->assertSee('This action is no longer available. Close and refresh before continuing.');
+    expect(liveJumpRequests('live'))->toHaveCount(2)->and(liveJumpRequests())->toBeEmpty();
 });
 
 test('revoked feedback access clears the preview and any pending comment', function (int $status) {
@@ -312,7 +417,7 @@ test('revoked feedback access clears the preview and any pending comment', funct
 })->with([401, 404, 410]);
 
 test('a live grant loads only the active screen on navigation, manual refresh and newer designs', function () {
-    $snapshot = [...jumpPreviewSnapshot(), 'live' => true];
+    $snapshot = liveJumpSnapshot();
     $frames = Http::sequence()
         ->push($snapshot, 200, ['ETag' => '"'.hash('sha256', 'one').'"'])
         ->push('', 304)
@@ -321,7 +426,7 @@ test('a live grant loads only the active screen on navigation, manual refresh an
         ->push(liveJumpScreen())->push(liveJumpScreen('Details', 1))
         ->push(liveJumpScreen('Updated', 1))->push(liveJumpScreen('Refreshed', 1))
         ->push(liveJumpScreen('Back at home')), null, $frames)
-        ->assertSee('Current events')->assertDontSee('Upcoming events')->assertSee('Live')
+        ->assertSee('Current events')->assertDontSee('Sample list')->assertSee('Live')
         ->tap('View event')->assertSee('Details')->assertDontSee('Current events')
         ->firePoll('refreshPreview')->assertSee('Details')
         ->firePoll('refreshPreview')->assertSee('Updated')
@@ -381,7 +486,7 @@ test('sample previews cannot read or write live data via UI or crafted taps', fu
 
 test('live failure never falls back to a sample or an older screen and the user can manually recover', function () {
     liveJumpPreview(Http::sequence()->push(liveJumpScreen())->pushStatus(502)->pushStatus(403)->push(liveJumpScreen('Ready', 1)))
-        ->tap('View event')->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Morning swim')
+        ->tap('View event')->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Sample detail')
         ->assertDontSee('Comment')->call('go', 'action:23')->assertDontSee('Review changes')
         ->tap('Try again')->assertSee('Sign in to the app in SuperNative, then scan a new live preview code.')
         ->tap('Try again')->assertSee('Ready')->assertSee('Comment')->assertDontSee('Live data unavailable');
@@ -392,7 +497,7 @@ test('invalid live frames fail closed before any linked actions or sample conten
     $frame = liveJumpScreen();
     data_set($frame, $key, $value);
     liveJumpPreview(Http::response($frame))
-        ->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Upcoming events')
+        ->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Sample list')
         ->call('go', 'action:23')->call('openAction', 24)->call('sendAction')->assertDontSee('Review changes');
     expect(liveJumpRequests())->toBeEmpty();
 })->with([

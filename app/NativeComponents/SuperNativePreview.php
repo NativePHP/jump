@@ -36,6 +36,8 @@ final class SuperNativePreview extends NativeComponent
 
     private string $current = '';
 
+    private bool $updating = false;
+
     private array $history = [];
 
     private ?string $message = null;
@@ -52,6 +54,8 @@ final class SuperNativePreview extends NativeComponent
     private ?string $screenshot = null;
 
     private ?string $commentError = null;
+
+    private bool $sendingComment = false;
 
     private bool $screenUnavailable = false;
 
@@ -148,10 +152,27 @@ final class SuperNativePreview extends NativeComponent
             if ($this->etag !== null) {
                 $request->withHeaders(['If-None-Match' => $this->etag]);
             }
+            if ($this->current !== '') {
+                $request->withHeaders(['X-Jump-Screen' => $this->current]);
+            }
             $response = $request->get(self::BASE.'/relay');
+            // A screen being edited can temporarily leave the ready list. Keep
+            // its last complete frame, navigation stack, draft and validator.
+            if ($response->status() === 202 && $response->json('updating') === true) {
+                $this->updating = true;
+                $this->missed = 0;
+                $this->message = $this->snapshot ? null : 'SuperNative is updating the preview…';
+
+                return;
+            }
+            $resuming = $this->updating;
             if ($response->status() === 304 && $this->snapshot !== null) {
+                $this->updating = false;
                 $this->missed = 0;
                 $this->message = null;
+                if ($resuming && ($this->snapshot['live'] ?? false)) {
+                    $this->loadLive();
+                }
 
                 return;
             }
@@ -176,6 +197,7 @@ final class SuperNativePreview extends NativeComponent
             }
             $previousTag = $this->etag;
             SuperNativeRenderer::validate($data);
+            $this->updating = false;
             $this->snapshot = $data;
             $etag = $response->header('ETag');
             $this->etag = is_string($etag) && preg_match('/^"[a-f0-9]{64}"$/D', $etag) ? $etag : null;
@@ -189,7 +211,7 @@ final class SuperNativePreview extends NativeComponent
             $this->history = array_values(array_intersect($this->history, $paths));
             $this->missed = 0;
             $this->message = null;
-            if (($data['live'] ?? false) && ($this->etag === null || $this->etag !== $previousTag)) {
+            if (($data['live'] ?? false) && ($resuming || $this->etag === null || $this->etag !== $previousTag)) {
                 $this->loadLive();
             }
         } catch (ConnectionException) {
@@ -233,8 +255,11 @@ final class SuperNativePreview extends NativeComponent
             }
             $this->current = $destination;
         }
-        if ($this->current !== $from && ($this->snapshot['live'] ?? false)) {
-            $this->loadLive();
+        if ($this->current !== $from) {
+            $this->updating = false;
+            if ($this->snapshot['live'] ?? false) {
+                $this->loadLive();
+            }
         }
     }
 
@@ -249,7 +274,7 @@ final class SuperNativePreview extends NativeComponent
             return false;
         }
 
-        return true;
+        return ! $this->updating;
     }
 
     // Keep live content separate from the sample snapshot. A failed load must
@@ -300,7 +325,7 @@ final class SuperNativePreview extends NativeComponent
 
     public function refreshLive(): void
     {
-        if (! $this->editing && ! $this->commentTarget) {
+        if (! $this->updating && ! $this->editing && ! $this->commentTarget) {
             $this->closeLive();
             $this->loadLive();
         }
@@ -417,9 +442,23 @@ final class SuperNativePreview extends NativeComponent
         }
     }
 
+    private function screenName(): string
+    {
+        if ($this->frame) {
+            return trim($this->frame->screen['name']);
+        }
+        foreach ($this->snapshot['screens'] ?? [] as $screen) {
+            if ($screen['path'] === $this->current) {
+                return trim($screen['name'] ?? '');
+            }
+        }
+
+        return '';
+    }
+
     public function openComment(): void
     {
-        if ($this->commentTarget !== null || $this->liveOpen || $this->readError || ! $this->snapshot || ! $this->token) {
+        if ($this->updating || $this->sendingComment || $this->commentTarget !== null || $this->liveOpen || $this->readError || ! $this->snapshot || ! $this->token) {
             return;
         }
         if ($this->expires <= time()) {
@@ -429,10 +468,9 @@ final class SuperNativePreview extends NativeComponent
         }
         // Freeze the identity and image before the sheet and keyboard appear.
         // A later refresh may rename or remove this screen while the user types.
-        $screens = array_column($this->snapshot['screens'], null, 'path');
         $this->commentTarget = [
             'path' => $this->current,
-            'name' => trim($this->frame?->screen['name'] ?? $screens[$this->current]['name'] ?? '') ?: 'Current screen',
+            'name' => $this->screenName() ?: 'Current screen',
         ];
         $this->sentUntil = 0;
         $this->comment = '';
@@ -463,7 +501,8 @@ final class SuperNativePreview extends NativeComponent
 
     public function sendComment(): void
     {
-        if (! $this->commentTarget || ! $this->token || $this->screenUnavailable) {
+        if (! $this->commentTarget || ! $this->token || $this->screenUnavailable || $this->sendingComment || $this->updating
+            || $this->commentTarget['path'] !== $this->current) {
             return;
         }
         if ($this->expires <= time()) {
@@ -490,6 +529,8 @@ final class SuperNativePreview extends NativeComponent
         if (($this->attempt['signature'] ?? null) !== $signature) {
             $this->attempt = ['signature' => $signature, 'id' => (string) Str::uuid()];
         }
+        $this->sendingComment = true;
+        $this->commentError = null;
         try {
             $request = $this->request($this->token)->asMultipart();
             if ($this->includeScreenshot) {
@@ -512,7 +553,12 @@ final class SuperNativePreview extends NativeComponent
                 return;
             }
             if ($response->status() === 409) {
-                $this->screenRemoved();
+                // A builder edit can start between the last poll and the tap.
+                // Only a new complete snapshot can confirm actual removal.
+                $this->refreshPreview();
+                if ($this->commentTarget && ! $this->screenUnavailable && ! $this->updating) {
+                    $this->commentError = 'Couldn’t confirm this comment. Check SuperNative before trying again.';
+                }
 
                 return;
             }
@@ -523,6 +569,8 @@ final class SuperNativePreview extends NativeComponent
             };
         } catch (Throwable) {
             $this->commentError = 'Couldn’t confirm delivery. Try sending again.';
+        } finally {
+            $this->sendingComment = false;
         }
     }
 
@@ -535,6 +583,7 @@ final class SuperNativePreview extends NativeComponent
         $this->sentUntil = 0;
         $this->token = $this->etag = $this->snapshot = null;
         $this->current = '';
+        $this->updating = false;
         $this->history = [];
         $this->message = $message;
     }
@@ -555,6 +604,7 @@ final class SuperNativePreview extends NativeComponent
     {
         return view('native.supernative', [
             'data' => $this->snapshot, 'path' => $this->current,
+            'updating' => $this->updating, 'screenName' => $this->screenName(), 'sendingComment' => $this->sendingComment,
             'message' => $this->message, 'canGoBack' => (bool) $this->history,
             'commentTarget' => $this->commentTarget, 'hasScreenshot' => $this->screenshot !== null,
             'commentError' => $this->commentError, 'screenUnavailable' => $this->screenUnavailable,

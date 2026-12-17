@@ -239,16 +239,20 @@ final class SuperNativeRenderer
         Collector::open('row', ['class' => $this->classes('w-full bg-theme-surface border-t border-theme-outline')]);
         foreach ($tabs as $tab) {
             $to = $tab['url'];
-            $color = $this->classes($to === $path ? 'text-theme-primary' : 'text-theme-on-surface-variant');
+            $active = $to === $path;
+            $color = $this->classes($active ? 'text-theme-primary' : 'text-theme-on-surface-variant');
             Collector::open('pressable', ['class' => 'flex-1', '_press' => "go('{$to}')"]);
-            Collector::open('column', ['class' => 'w-full items-center gap-1 py-2']);
+            Collector::open('column', ['class' => 'w-full items-center gap-1 pb-2']);
+            // Keep the active tab distinct even when the app's colors are similar.
+            Collector::open('column', ['class' => $this->classes('w-9 h-1 rounded-full'.($active ? ' bg-theme-primary' : ''))]);
+            Collector::close();
             Collector::leaf('icon', [
                 'name' => self::icon($tab['icon'] ?? null) ?? 'circle',
                 'ios' => self::icon($tab['ios'] ?? null),
                 'size' => 20,
                 'class' => $color,
             ]);
-            Collector::leaf('text', ['text' => $tab['label'] ?? '', 'class' => 'text-[11] font-semibold text-center '.$color]);
+            Collector::leaf('text', ['text' => $tab['label'] ?? '', 'class' => 'text-[11] text-center '.($active ? 'font-bold ' : 'font-medium ').$color]);
             Collector::close();
             Collector::close();
         }
