@@ -3,12 +3,16 @@
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\ResponseSequence;
 use Illuminate\Support\Facades\Http;
+use Native\Mobile\AsyncTask;
 use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 use NativePHP\JumpClient\Facades\JumpClient;
 
 const REVIEW_API = 'https://app.supernative.app/jump';
+
+beforeEach(fn () => AsyncTask::fake());
+afterEach(fn () => AsyncTask::clearFake());
 
 function reviewSnapshot(string $label = 'New group', bool $live = false): array
 {

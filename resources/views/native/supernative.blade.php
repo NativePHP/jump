@@ -58,7 +58,7 @@
             </pressable>
         </column>
     @endif
-    <bottom-sheet :visible="$commentTarget !== null" title="Add comment" @dismiss="closeComment" detents="large">
+    <bottom-sheet :visible="$commentTarget !== null" title="Add comment" :permanent="$sendingComment" @dismiss="closeComment" detents="large">
         @if ($commentTarget)
             <scroll-view class="w-full h-full">
                 <column class="w-full gap-4 px-5 pt-4 pb-8">
@@ -66,11 +66,11 @@
                         <text class="text-sm text-theme-on-surface-variant">{{ $data['name'] ?? 'SuperNative' }}</text>
                         <text class="text-lg font-semibold text-theme-on-surface">{{ $commentTarget['name'] }}</text>
                     </column>
-                    <native:bare-text-input native:model="comment" placeholder="What would you change on this screen?"
+                    <native:bare-text-input native:model="comment" :disabled="$sendingComment" placeholder="What would you change on this screen?"
                         multiline autofocus min-lines="3" max-lines="6" max-length="1000"
                         class="w-full p-4 text-base rounded-2xl bg-theme-surface-variant text-theme-on-surface"/>
                     @if ($hasScreenshot)
-                        <toggle native:model="includeScreenshot" label="Include screenshot" class="w-full"/>
+                        <toggle native:model="includeScreenshot" :disabled="$sendingComment" label="Include screenshot" class="w-full"/>
                     @elseif (! $screenUnavailable)
                         <text class="text-sm text-theme-on-surface-variant">Screenshot unavailable. You can still send your comment.</text>
                     @endif
@@ -79,17 +79,24 @@
                     @endif
                     @if ($updating)
                         <text class="text-sm text-theme-on-surface-variant">This screen is updating. Your comment will stay here until it's ready.</text>
-                    @elseif ($sendingComment)
-                        <text class="text-sm text-theme-on-surface-variant">Sending comment…</text>
                     @elseif (! $screenUnavailable)
                         <text class="text-sm text-theme-on-surface-variant">Sending starts an AI edit on this screen. Your comment and any attached screenshot go to SuperNative’s AI and project chat.</text>
-                        <pressable @press="sendComment" class="w-full py-4 items-center rounded-2xl bg-theme-primary">
-                            <text class="font-semibold text-theme-on-primary">{{ $includeScreenshot ? 'Send to AI with screenshot' : 'Send to AI' }}</text>
-                        </pressable>
+                        @if ($sendingComment)
+                            <row class="w-full h-14 items-center justify-center gap-2 rounded-2xl bg-theme-primary">
+                                <activity-indicator size="sm" color="#FFFFFF"/>
+                                <text class="font-semibold text-theme-on-primary">{{ $includeScreenshot ? 'Sending with screenshot…' : 'Sending comment…' }}</text>
+                            </row>
+                        @else
+                            <pressable @press="sendComment" class="w-full h-14 justify-center items-center rounded-2xl bg-theme-primary">
+                                <text class="font-semibold text-theme-on-primary">{{ $includeScreenshot ? 'Send to AI with screenshot' : 'Send to AI' }}</text>
+                            </pressable>
+                        @endif
                     @endif
-                    <pressable @press="closeComment" class="w-full py-3 items-center">
-                        <text class="font-semibold text-theme-on-surface-variant">Cancel</text>
-                    </pressable>
+                    @unless ($sendingComment)
+                        <pressable @press="closeComment" class="w-full py-3 items-center">
+                            <text class="font-semibold text-theme-on-surface-variant">Cancel</text>
+                        </pressable>
+                    @endunless
                 </column>
             </scroll-view>
         @endif

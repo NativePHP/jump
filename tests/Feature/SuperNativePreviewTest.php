@@ -2,7 +2,12 @@
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Native\Mobile\AsyncTask;
+use Native\Mobile\Events\Async\AsyncTaskFailed;
+use Native\Mobile\Events\Async\AsyncTaskFinished;
 use Native\Mobile\Events\Scanner\CodeScanned;
+use Native\Mobile\Support\AsyncTaskRunner;
+use Native\Mobile\Support\AsyncTaskTransport;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 use NativePHP\JumpClient\Facades\JumpClient;
@@ -141,7 +146,10 @@ function liveJumpRequests(string $endpoint = 'action'): array
 
 beforeEach(function () {
     Http::preventStrayRequests();
+    AsyncTask::fake();
 });
+
+afterEach(fn () => AsyncTask::clearFake());
 
 test('the iOS tab style changes on a poll without leaving the current preview screen', function (bool $live) {
     $tabs = [
@@ -416,6 +424,55 @@ test('a comment racing an edit waits for recovery, preserving the original targe
     $payloads = array_map(fn ($request) => array_column($request->data(), 'contents', 'name'), feedbackRequests());
     expect($payloads)->toHaveCount(2)->and($payloads[1]['request_id'])->toBe($payloads[0]['request_id'])
         ->and($payloads[1]['screen'])->toBe('/s2');
+});
+
+test('the send button shows progress until the native upload finishes', function (bool $attach) {
+    $bridge = Native::fakeBridge()->respondTo('AsyncTask.Dispatch', ['success' => true]);
+    JumpClient::shouldReceive('capturePreview')->once()->andReturn("\xff\xd8private-jpeg\xff\xd9");
+    $preview = feedbackPreview(Http::response(['edit' => true], 201));
+    AsyncTask::clearFake();
+    $label = $attach ? 'Send to AI with screenshot' : 'Send to AI';
+    $busy = $attach ? 'Sending with screenshot…' : 'Sending comment…';
+    $preview->tap('Comment')->input('comment', 'Move the title')->toggle('includeScreenshot', $attach)
+        ->tap($label);
+    $bridge->assertCalledTimes('AsyncTask.Dispatch', 1);
+    $id = $bridge->callsTo('AsyncTask.Dispatch')[0]['params']['id'];
+    $payload = AsyncTaskTransport::readPayload($id);
+    $preview->assertSee($busy)->assertElement('activity_indicator')
+        ->assertElement('bottom_sheet', fn ($node) => $node['props']['visible'] && ($node['props']['permanent'] ?? false))
+        ->assertElement('bare_text_input', fn ($node) => $node['props']['disabled'] ?? false)
+        ->assertElement('toggle', fn ($node) => $node['props']['disabled'] ?? false)
+        ->assertDontSee($label)->assertDontSee('Cancel')
+        ->call('sendComment')->call('closeComment')->firePoll('refreshPreview')
+        ->assertSee($busy)->assertSet('comment', 'Move the title');
+    $bridge->assertCalledTimes('AsyncTask.Dispatch', 1);
+    expect(feedbackRequests())->toBeEmpty()
+        ->and(json_encode($preview->tree(), JSON_THROW_ON_ERROR))->not->toContain('private-jpeg', str_repeat('f', 64))
+        ->and(str_contains($payload, 'private-jpeg'))->toBe($attach);
+
+    $result = AsyncTaskRunner::invoke(unserialize($payload));
+    expect(feedbackRequests())->toHaveCount(1)
+        ->and(feedbackRequests()[0]->hasFile('screenshot'))->toBe($attach);
+    $preview->emitNative(AsyncTaskFinished::class, ['id' => $id, 'result' => $result])
+        ->assertSee('Sent to AI')->assertMissingElement('activity_indicator')->assertSet('comment', '');
+})->with([false, true]);
+
+test('a failed background upload unlocks the button without dropping the draft or screenshot', function () {
+    $bridge = Native::fakeBridge()->respondTo('AsyncTask.Dispatch', ['success' => true]);
+    JumpClient::shouldReceive('capturePreview')->once()->andReturn('private-jpeg');
+    $preview = feedbackPreview(Http::response(['edit' => true], 201));
+    AsyncTask::clearFake();
+    $preview->tap('Comment')->input('comment', 'Adjust spacing')->toggle('includeScreenshot', true)
+        ->tap('Send to AI with screenshot');
+    $params = $bridge->callsTo('AsyncTask.Dispatch')[0]['params'];
+    $preview->emitNative(AsyncTaskFailed::class, $params['timeoutPayload'])
+        ->assertMissingElement('activity_indicator')->assertSee('Couldn’t confirm delivery. Try sending again.')
+        ->assertSee('Send to AI with screenshot')->assertSet('comment', 'Adjust spacing')
+        ->assertSet('includeScreenshot', true)->assertSee('Cancel');
+
+    AsyncTask::fake();
+    $preview->tap('Send to AI with screenshot')->assertSee('Sent to AI');
+    expect(feedbackRequests())->toHaveCount(1)->and(feedbackRequests()[0]->hasFile('screenshot'))->toBeTrue();
 });
 
 test('a comment only submits once while in flight and dismissing another draft drops its photo', function () {

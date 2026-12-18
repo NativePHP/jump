@@ -109,7 +109,7 @@ final class SuperNativePreview extends NativeComponent
         }
 
         try {
-            $response = $this->request($ticket)->post(self::BASE.'/claim');
+            $response = self::request($ticket)->post(self::BASE.'/claim');
             if (! $response->ok()) {
                 $this->endPreview(match ($response->status()) {
                     410 => 'This code has expired or was already scanned. Show a new QR code in SuperNative.',
@@ -138,7 +138,7 @@ final class SuperNativePreview extends NativeComponent
         $this->refreshPreview();
     }
 
-    private function request(string $credential): PendingRequest
+    private static function request(string $credential): PendingRequest
     {
         return Http::acceptJson()->withToken($credential)->withoutRedirecting()
             ->connectTimeout(4)->timeout(9)->withOptions([
@@ -154,7 +154,7 @@ final class SuperNativePreview extends NativeComponent
     // project, screen and the markup being returned in this response.
     private function previewRead(): PendingRequest
     {
-        $request = $this->request($this->token);
+        $request = self::request($this->token);
         if (isset($this->pendingEdits[$this->current])) {
             $request->withHeaders(['X-Jump-Edit' => $this->pendingEdits[$this->current]]);
         }
@@ -185,7 +185,7 @@ final class SuperNativePreview extends NativeComponent
     #[Poll(4000)]
     public function refreshPreview(): void
     {
-        if ($this->token === null) {
+        if ($this->token === null || $this->sendingComment) {
             return;
         }
         if ($this->expires <= time()) {
@@ -500,7 +500,7 @@ final class SuperNativePreview extends NativeComponent
         }
         $this->writeBlocked = true;
         try {
-            $response = $this->request($this->token)->post(self::BASE.'/action', [
+            $response = self::request($this->token)->post(self::BASE.'/action', [
                 'screen' => $this->editing['path'],
                 'action_id' => $action['id'],
                 'revision' => $action['revision'],
@@ -599,6 +599,9 @@ final class SuperNativePreview extends NativeComponent
 
     public function closeComment(): void
     {
+        if ($this->sendingComment) {
+            return;
+        }
         $this->commentTarget = $this->attempt = null;
         $this->comment = '';
         $this->commentError = $this->screenshot = null;
@@ -637,59 +640,83 @@ final class SuperNativePreview extends NativeComponent
         }
         $this->sendingComment = true;
         $this->commentError = null;
+
+        // Let the sheet paint while the upload runs. Freeze the target and
+        // only pass image bytes to the worker when the user opted in.
+        $token = $this->token;
+        $screenshot = $this->includeScreenshot ? $this->screenshot : null;
+        $fields = [
+            'intent' => 'edit',
+            'screen' => $this->commentTarget['path'],
+            'comment' => $text,
+            'request_id' => $this->attempt['id'],
+        ];
+
         try {
-            $request = $this->request($this->token)->asMultipart();
-            if ($this->includeScreenshot) {
-                $request->attach('screenshot', $this->screenshot, 'preview.jpg', ['Content-Type' => 'image/jpeg']);
-            }
-            $response = $request->post(self::BASE.'/feedback', [
-                'intent' => 'edit',
-                'screen' => $this->commentTarget['path'],
-                'comment' => $text,
-                'request_id' => $this->attempt['id'],
-            ]);
-            if (in_array($response->status(), [200, 201], true) && is_array($response->json())) {
-                $this->editSent = $response->json('edit') === true;
-                if ($this->editSent) {
-                    $this->pendingEdits[$this->current] = $this->attempt['id'];
-                    $this->editResult = null;
+            $this->async(static function () use ($token, $screenshot, $fields): array {
+                $request = self::request($token)->asMultipart();
+                if ($screenshot !== null) {
+                    $request->attach('screenshot', $screenshot, 'preview.jpg', ['Content-Type' => 'image/jpeg']);
                 }
-                $this->closeComment();
-                $this->sentUntil = time() + 5;
+                $response = $request->post(self::BASE.'/feedback', $fields);
 
-                return;
-            }
-            if ($response->status() === 403 && $this->authHost !== null) {
-                $this->reloadAccount(true);
-
-                return;
-            }
-            if (in_array($response->status(), [401, 403, 404, 410], true)) {
-                $this->endPreview('This preview ended. Show a new QR code in SuperNative to reconnect.');
-
-                return;
-            }
-            if ($response->status() === 409) {
-                // A builder edit can start between the last poll and the tap.
-                // Only a new complete snapshot can confirm actual removal.
-                $this->refreshPreview();
-                if ($this->commentTarget && ! $this->screenUnavailable && ! $this->updating) {
-                    $this->commentError = 'Couldn’t confirm this comment. Check SuperNative before trying again.';
-                }
-
-                return;
-            }
-            $this->commentError = match ($response->status()) {
-                402 => 'This edit needs more SuperNative credits. Your comment is still here.',
-                422 => 'Check your comment and attachment, then try again.',
-                429 => 'Too many comments. Wait a minute and try again.',
-                default => 'Couldn’t confirm delivery. Try sending again.',
-            };
+                return [
+                    'status' => $response->successful() && ! is_array($response->json()) ? 0 : $response->status(),
+                    'edit' => $response->json('edit') === true,
+                ];
+            })->timeout(20)
+                ->finished(fn (array $result) => $this->finishComment($result['status'], $result['edit']))
+                ->failed(fn () => $this->finishComment(0))
+                ->start();
         } catch (Throwable) {
-            $this->commentError = 'Couldn’t confirm delivery. Try sending again.';
-        } finally {
-            $this->sendingComment = false;
+            $this->finishComment(0);
         }
+    }
+
+    private function finishComment(int $status, bool $edit = false): void
+    {
+        if (! $this->sendingComment || ! $this->attempt) {
+            return;
+        }
+        $this->sendingComment = false;
+
+        if (in_array($status, [200, 201], true)) {
+            $this->editSent = $edit;
+            if ($this->editSent) {
+                $this->pendingEdits[$this->current] = $this->attempt['id'];
+                $this->editResult = null;
+            }
+            $this->closeComment();
+            $this->sentUntil = time() + 5;
+
+            return;
+        }
+        if ($status === 403 && $this->authHost !== null) {
+            $this->reloadAccount(true);
+
+            return;
+        }
+        if (in_array($status, [401, 403, 404, 410], true)) {
+            $this->endPreview('This preview ended. Show a new QR code in SuperNative to reconnect.');
+
+            return;
+        }
+        if ($status === 409) {
+            // A builder edit can start between the last poll and the tap.
+            // Only a new complete snapshot can confirm actual removal.
+            $this->refreshPreview();
+            if ($this->commentTarget && ! $this->screenUnavailable && ! $this->updating) {
+                $this->commentError = 'Couldn’t confirm this comment. Check SuperNative before trying again.';
+            }
+
+            return;
+        }
+        $this->commentError = match ($status) {
+            402 => 'This edit needs more SuperNative credits. Your comment is still here.',
+            422 => 'Check your comment and attachment, then try again.',
+            429 => 'Too many comments. Wait a minute and try again.',
+            default => 'Couldn’t confirm delivery. Try sending again.',
+        };
     }
 
     private function clearAccountContent(): void
@@ -699,6 +726,7 @@ final class SuperNativePreview extends NativeComponent
         $this->closeLive();
         $this->frame = $this->readError = null;
         $this->savedUntil = 0;
+        $this->sendingComment = false;
         $this->closeComment();
         $this->sentUntil = 0;
         $this->current = '';
