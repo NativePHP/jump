@@ -783,6 +783,53 @@ test('a live comment uses the displayed screen identity and remains separate fro
         ->and(array_column(feedbackRequests()[0]->data(), 'contents', 'name')['screen'])->toBe('/s2');
 });
 
+it('uses the custom contact header paint behind the status bar independently from the message list', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['theme'] = ['light' => ['surface' => '#EFCBA1', 'background' => '#EFEFEF'], 'dark' => ['surface' => '#121728', 'background' => '#232323']];
+    $snapshot['screens'][0]['header_background'] = 'bg-theme-surface dark:bg-[#201230]';
+    $snapshot['screens'][0]['nodes'] = [
+        ['type' => 'scroll_view', 'attrs' => ['class' => 'w-full h-full bg-theme-background'], 'children' => $snapshot['screens'][0]['nodes']],
+    ];
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: 'ios');
+    expect($preview->tree()['props']['ref'] ?? null)->toBe('jump-supernative-header-EFCBA1-201230')
+        ->and($preview->tree()['style']['bg_color'])->toBe('#EFEFEF')
+        ->and($preview->tree()['layout']['safe_area'])->toBe(1);
+    $preview->tap('View event')->assertSee('Morning swim');
+    expect($preview->tree()['props']['ref'] ?? null)->toBe('jump-supernative-header-EFEFEF-232323');
+});
+
+it('marks the active live preview, never a sample or the next screen', function () {
+    $frame = liveJumpScreen('Active');
+    $frame['screen']['header_background'] = 'bg-[#7455AA] dark:bg-[#151515]';
+    $detail = liveJumpScreen('Next', 1);
+    $detail['screen']['header_background'] = 'bg-black';
+    $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail), platform: 'ios');
+    expect($preview->tree()['props']['ref'] ?? null)->toBe('jump-supernative-header-7455AA-151515');
+    $preview->tap('View event')->assertSee('Next');
+    expect($preview->tree()['props']['ref'] ?? '')->toBe('jump-supernative-header-000000-000000');
+});
+
+it('blends translucent header colors on the active viewport and ignores malformed paint', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['theme'] = ['light' => ['background' => '#FFFFFF'], 'dark' => ['background' => '#000000']];
+    $snapshot['screens'][0]['header_background'] = 'bg-black/50 dark:bg-white/50';
+    $snapshot['screens'][1]['header_background'] = 'bg-white text-black';
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: 'ios');
+    expect($preview->tree()['props']['ref'] ?? null)->toBe('jump-supernative-header-7F7F7F-808080');
+    $preview->tap('View event')->assertSee('Morning swim');
+    expect($preview->tree()['props']['ref'] ?? '')->toBe('');
+});
+
+it('retains the solid header tint through native chrome hoisting', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['ios']['header'] = 'solid';
+    $snapshot['screens'][0]['header_background'] = 'bg-[#EECBAA]';
+    array_unshift($snapshot['screens'][0]['nodes'], jumpNavigationBar('Contacts', false));
+    $root = liveJumpPreview(null, frames: Http::response($snapshot), platform: 'ios')->tree();
+    expect($root['props']['background_color'])->toBe('#EECBAA')
+        ->and($root['children'][0]['props']['ref'])->toBe('jump-supernative-header-EECBAA-EECBAA');
+});
+
 it('paints the project viewport behind native chrome and keeps chat history and its composer in place', function (string $platform) {
     $data = jumpPreviewSnapshot();
     $data['theme'] = ['light' => ['background' => '#112233'], 'dark' => ['background' => '#223344']];

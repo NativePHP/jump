@@ -6,9 +6,48 @@ use RuntimeException;
 
 trait PatchesIosBackdrops
 {
+    /** Keep the header paint outside the navigation and sheet content insets. */
+    private function patchIosStatusBar(): void
+    {
+        $file = $this->buildPath().'/NativePHP/ContentView.swift';
+        if (! is_file($file)) {
+            return;
+        }
+        $source = file_get_contents($file);
+        if (str_contains($source, 'JumpPreviewStatusBar(rgb:')) {
+            return;
+        }
+
+        $anchor = <<<'SWIFT'
+                .overlay {
+                    HeroFlightOverlay()
+                }
+        SWIFT;
+        if (substr_count($source, $anchor) !== 1) {
+            throw new RuntimeException('jump-client: ContentView changed. Check the preview status bar patch.');
+        }
+
+        // One anchor for the current tree. Inactive tabs and outgoing screens
+        // can stay mounted and must not leave a strip on top of the new view.
+        $overlay = <<<'SWIFT'
+                .overlay {
+                    if nativeUIBridge.isActive, let root = nativeUIBridge.currentTree?.root,
+                       let rgb = JumpHeaderPaint.rgb(in: root, dark: colorScheme == .dark) {
+                        JumpPreviewStatusBar(rgb: rgb)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .transition(.identity)
+                    }
+                }
+        SWIFT;
+        file_put_contents($file, str_replace($anchor, $anchor."\n".$overlay, $source));
+    }
+
     /** SwiftUI extends shape fills through the status bar, but images stop at the safe edge. */
     private function patchIosBackdrops(): void
     {
+        $this->patchIosStatusBar();
+
         $file = $this->buildPath().'/NativePHP/Bridge/Plugins/NativeUI/NativeUIColumnRenderer.swift';
         if (! is_file($file)) {
             return;

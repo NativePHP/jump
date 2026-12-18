@@ -6,6 +6,7 @@ namespace App\Support;
 
 use InvalidArgumentException;
 use Native\Mobile\Edge\NativeElementCollector as Collector;
+use Native\Mobile\Edge\TailwindParser;
 use Native\Mobile\Facades\System;
 
 /**
@@ -94,10 +95,10 @@ final class SuperNativeRenderer
      * Jump's, so copy just the full-size viewport's paint, never the layout,
      * header buttons, composer or a child card. System bars own their insets.
      */
-    public static function shellClasses(?array $data, string $path, ?SuperNativeLive $frame = null): string
+    public static function shell(?array $data, string $path, ?SuperNativeLive $frame = null): array
     {
         if (! $data) {
-            return 'w-full h-full bg-theme-background safe-area';
+            return ['class' => 'w-full h-full bg-theme-background safe-area', 'ref' => ''];
         }
 
         $renderer = new self($data, $frame);
@@ -116,7 +117,72 @@ final class SuperNativeRenderer
             array_unshift($paint, $renderer->classes('bg-theme-background'));
         }
 
-        return 'w-full h-full '.implode(' ', $paint).($chrome ? '' : ' safe-area');
+        $paint = implode(' ', $paint);
+        $ref = '';
+        if (System::platform() === 'ios') {
+            $header = $renderer->headerColors($screen, $paint);
+            if ($header) {
+                $ref = 'jump-supernative-header-'.substr($header['light'], 1).'-'.substr($header['dark'], 1);
+            }
+        }
+
+        return ['class' => 'w-full h-full '.$paint.($chrome ? '' : ' safe-area'), 'ref' => $ref];
+    }
+
+    /** Match the renderer's color parser. Only locally resolved hex pairs can mark the shell. */
+    private function headerColors(array $screen, string $paint): ?array
+    {
+        $classes = $screen['header_background'] ?? '';
+        if (! is_string($classes) || strlen($classes) > 300
+            || ($classes !== '' && ! preg_match('~^(?:(?:(?:ios|dark):)*bg-(?:theme-[a-z-]+|\[#[a-f0-9]{3,8}\]|[a-z]+-\d{2,3}|white|black|transparent)(?:/\d{1,3})?(?: |$))+$~iD', $classes))) {
+            return null;
+        }
+        $viewport = $screen['nodes'][isset($screen['nodes'][0]['top_bar']) ? 1 : 0] ?? [];
+        if ($classes === '' && ($viewport['type'] ?? '') === 'column'
+            && self::fullLayer($viewport['children'][0] ?? [])) {
+            // The wallpaper extends through the status area on its own.
+            return null;
+        }
+        $base = TailwindParser::parse($paint);
+        $accent = TailwindParser::parse($this->classes($classes));
+        $colors = [];
+        foreach (['light', 'dark'] as $mode) {
+            $bg = $mode === 'dark' ? ($base['dark']['bg'] ?? $base['bg'] ?? null) : ($base['bg'] ?? null);
+            $fg = $mode === 'dark' ? ($accent['dark']['bg'] ?? $accent['bg'] ?? null) : ($accent['bg'] ?? null);
+            $fallback = $this->colors[$mode]['background'] ?? $this->colors['light']['background'] ?? null;
+            $color = self::over($fg, self::over($bg, $fallback));
+            if ($color === null) {
+                return null;
+            }
+            $colors[$mode] = $color;
+        }
+
+        return $colors;
+    }
+
+    /** NativePHP's parser returns RGB or ARGB. Composite translucent fills over the viewport. */
+    private static function over(mixed $color, ?string $base): ?string
+    {
+        if (! is_string($color) || ! preg_match('/^#(?:[0-9a-f]{2})?[0-9a-f]{6}$/iD', $color)) {
+            return $base;
+        }
+        if (strlen($color) === 7) {
+            return $color;
+        }
+        $alpha = hexdec(substr($color, 1, 2)) / 255;
+        if ($alpha >= 1) {
+            return '#'.substr($color, 3);
+        }
+        if (! $base || $alpha <= 0) {
+            return $base;
+        }
+        $rgb = '#';
+        foreach ([1, 3, 5] as $channel) {
+            $rgb .= sprintf('%02X', round($alpha * hexdec(substr($color, $channel + 2, 2))
+                + (1 - $alpha) * hexdec(substr($base, $channel, 2))));
+        }
+
+        return $rgb;
     }
 
     private static function usesGlassTabs(array $data, array $tabs): bool
@@ -139,7 +205,7 @@ final class SuperNativeRenderer
         // Only the first root row can represent system chrome. Replace its
         // v1 fallback in place, outside both the scroll view and content box.
         if (isset($nodes[0]['top_bar'])) {
-            $renderer->topBar($nodes[0]['top_bar'], $data, $canGoBack);
+            $renderer->topBar($nodes[0]['top_bar'], $data, $canGoBack, $screen);
             array_shift($nodes);
         }
 
@@ -272,6 +338,20 @@ final class SuperNativeRenderer
                 || str_contains($class, '://') || preg_match('/\d{5}|\d[eE]-?\d/', preg_replace('/#[a-fA-F0-9]{3,8}/', '', $class))) {
                 continue;
             }
+            if (preg_match('~^((?:ios:|dark:)+)bg-theme-([a-z-]+)(/\d{1,3})?$~D', $class, $variant)
+                && isset($this->colors['light'][$variant[2]])) {
+                $light = $this->colors['light'][$variant[2]];
+                $dark = $this->colors['dark'][$variant[2]] ?? $light;
+                $opacity = $variant[3] ?? '';
+                if (str_contains($variant[1], 'dark:')) {
+                    $result[] = "{$variant[1]}bg-[{$dark}]{$opacity}";
+                } else {
+                    $result[] = "{$variant[1]}bg-[{$light}]{$opacity}";
+                    $result[] = "dark:{$variant[1]}bg-[{$dark}]{$opacity}";
+                }
+
+                continue;
+            }
             if (! preg_match('~^(bg|text|border)-theme-([a-z-]+)(/\d{1,3})?$~D', $class, $match) || ! isset($this->colors['light'][$match[2]])) {
                 $result[] = $class;
 
@@ -379,7 +459,7 @@ final class SuperNativeRenderer
         }
     }
 
-    private function topBar(array $bar, array $data, bool $canGoBack): void
+    private function topBar(array $bar, array $data, bool $canGoBack, array $screen): void
     {
         $attrs = [
             'title' => $bar['title'],
@@ -397,7 +477,8 @@ final class SuperNativeRenderer
             : ($data['android']['style'] ?? null) === 'classic';
         if ($solid) {
             $mode = System::isDarkMode() ? 'dark' : 'light';
-            $attrs['background-color'] = $this->colors[$mode]['background'] ?? $this->colors['light']['background'] ?? null;
+            $header = System::platform() === 'ios' ? $this->headerColors($screen, $this->classes($screen['nodes'][1]['attrs']['class'] ?? '')) : null;
+            $attrs['background-color'] = $header[$mode] ?? $this->colors[$mode]['background'] ?? $this->colors['light']['background'] ?? null;
         }
 
         Collector::open('top_bar', $attrs);

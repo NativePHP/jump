@@ -1,4 +1,5 @@
-<column class="{{ \App\Support\SuperNativeRenderer::shellClasses($needsAuth || $readError ? null : $data, $path, $frame) }}">
+@php($shell = \App\Support\SuperNativeRenderer::shell($needsAuth || $readError ? null : $data, $path, $frame))
+<column class="{{ $shell['class'] }}" ref="{{ $shell['ref'] }}">
     @if ($needsAuth && $data)
         @include('native.supernative-auth')
     @elseif ($readError)
