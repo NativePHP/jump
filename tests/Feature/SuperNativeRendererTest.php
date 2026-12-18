@@ -124,3 +124,33 @@ it('rejects duplicate or missing screens and bounds element count, nesting and s
     }
     expect(fn () => SuperNativeRenderer::render($this->preview, '/s404'))->toThrow(InvalidArgumentException::class);
 });
+
+it('passes project faces to native text and tabs and switches projects without global aliases', function () {
+    $theme = Theme::all();
+    $this->preview['tab_font'] = 'snf1_DM_Sans_500';
+    $attrs = &$this->preview['screens'][0]['nodes'][0]['children'][0]['children'][0]['attrs'];
+    foreach (['snf1_Space_Grotesk_600', 'snf1_Inter_400'] as $face) {
+        $attrs['font'] = $face;
+        SuperNativeRenderer::validate($this->preview);
+        $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s1'))->toArray(new CallbackRegistry);
+        $label = $tree['children'][0]['children'][0]['children'][0]['children'][0];
+        $tab = $tree['children'][1]['children'][0]['children'][0]['children'][2];
+        expect($label['props']['font_name'])->toBe($face)
+            ->and($tab['props']['font_name'])->toBe('snf1_DM_Sans_500')
+            ->and(Theme::all())->toBe($theme);
+    }
+});
+
+it('rejects unknown font sources before accepting a preview', function () {
+    foreach (['../private.ttf', 'https://invalid.example/face.ttf', 'snf1_Inter_400.ttf', 'snf1_Inter_401', "snf1_Inter_400\n", 'snf1_bad__space_800', 'snf1_'.str_repeat('a', 72).'_500', ['font']] as $invalid) {
+        $data = $this->preview;
+        $data['screens'][0]['nodes'][0]['children'][0]['children'][0]['attrs']['font'] = $invalid;
+        expect(fn () => SuperNativeRenderer::validate($data))->toThrow(InvalidArgumentException::class);
+        $data = $this->preview;
+        $data['tab_font'] = $invalid;
+        expect(fn () => SuperNativeRenderer::validate($data))->toThrow(InvalidArgumentException::class);
+    }
+    $data = $this->preview;
+    $data['screens'][1]['nodes'] = array_map(fn ($n) => ['type' => 'text', 'attrs' => ['font' => "snf1_Face{$n}_400"]], range(1, 19));
+    expect(fn () => SuperNativeRenderer::validate($data))->toThrow(InvalidArgumentException::class);
+});

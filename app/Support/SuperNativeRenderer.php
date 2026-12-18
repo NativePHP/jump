@@ -26,6 +26,11 @@ final class SuperNativeRenderer
 
     private array $destinations = [];
 
+    private ?string $tabFont;
+
+    /** @var array<string, true> */
+    private array $fonts = [];
+
     private ?string $portraitPath = null;
 
     private function __construct(array $data, ?SuperNativeLive $frame = null)
@@ -36,6 +41,7 @@ final class SuperNativeRenderer
             throw new InvalidArgumentException('Unsupported preview.');
         }
         self::text($data['name'] ?? '', 100);
+        $this->tabFont = $this->font($data['tab_font'] ?? null);
         foreach ($screens as $screen) {
             $path = $screen['path'] ?? null;
             if (! is_string($path) || ! preg_match('~^/s[0-9]{1,20}$~D', $path) || isset($this->screens[$path])) {
@@ -122,6 +128,24 @@ final class SuperNativeRenderer
         }
     }
 
+    /** Only family/weight tokens reach the native font cache, never URLs or paths. */
+    private function font(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (! is_string($value) || strlen($value) > 80
+            || ! preg_match('/^snf1_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_[1-9]00$/D', $value)) {
+            throw new InvalidArgumentException('Invalid preview font.');
+        }
+        $this->fonts[$value] = true;
+        if (count($this->fonts) > 18) {
+            throw new InvalidArgumentException('Too many preview font faces.');
+        }
+
+        return $value;
+    }
+
     private function checkScreen(array $screen): void
     {
         $tabs = $screen['tabs'] ?? [];
@@ -145,6 +169,7 @@ final class SuperNativeRenderer
             || ! is_array($bar['actions'] ?? null) || ! array_is_list($bar['actions']) || count($bar['actions']) > 3) {
             throw new InvalidArgumentException('Invalid preview top bar.');
         }
+        $this->font($bar['font'] ?? null);
         self::text($bar['title'] ?? null, 2000);
         self::text($bar['subtitle'] ?? '', 2000);
         foreach ($bar['actions'] as $action) {
@@ -182,6 +207,7 @@ final class SuperNativeRenderer
             } elseif (! in_array($type, self::LEAVES, true) || $children !== []) {
                 throw new InvalidArgumentException('Unsupported preview element.');
             } elseif ($type === 'text') {
+                $this->font($input['font'] ?? null);
                 self::text($input['text'] ?? '', 2000);
             } elseif ($type === 'image') {
                 $src = $input['src'] ?? null;
@@ -261,6 +287,9 @@ final class SuperNativeRenderer
             }
             if ($kind === 'text') {
                 $attrs['text'] = $input['text'] ?? '';
+                if (isset($input['font'])) {
+                    $attrs['font'] = $input['font'];
+                }
             } elseif ($kind === 'image') {
                 $attrs['src'] = $input['src'] === 'jump:portrait' ? $this->portraitPath : $input['src'];
                 $attrs['fit'] = 'cover';
@@ -285,6 +314,9 @@ final class SuperNativeRenderer
             'display-mode' => $bar['display_mode'],
             'back' => $bar['back'] && $canGoBack,
         ];
+        if (isset($bar['font'])) {
+            $attrs['font-name'] = $bar['font'];
+        }
         if (($bar['subtitle'] ?? '') !== '') {
             $attrs['subtitle'] = $bar['subtitle'];
         }
@@ -321,6 +353,7 @@ final class SuperNativeRenderer
     {
         $mode = System::isDarkMode() ? 'dark' : 'light';
         Collector::open('bottom_nav', [
+            'font-name' => $this->tabFont,
             'active-color' => $this->colors[$mode]['primary'] ?? $this->colors['light']['primary'] ?? null,
             'hide-on-push' => false,
         ]);
@@ -359,7 +392,7 @@ final class SuperNativeRenderer
                 'size' => 20,
                 'class' => $color,
             ]);
-            Collector::leaf('text', ['text' => $tab['label'] ?? '', 'class' => 'text-[11] text-center '.($active ? 'font-bold ' : 'font-medium ').$color]);
+            Collector::leaf('text', ['font' => $this->tabFont, 'text' => $tab['label'] ?? '', 'class' => 'text-[11] text-center '.($active ? 'font-bold ' : 'font-medium ').$color]);
             Collector::close();
             Collector::close();
         }

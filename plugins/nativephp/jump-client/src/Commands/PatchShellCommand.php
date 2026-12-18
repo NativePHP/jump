@@ -21,6 +21,9 @@ use Native\Mobile\Plugins\Commands\NativePluginHookCommand;
  */
 class PatchShellCommand extends NativePluginHookCommand
 {
+    use PatchesAndroidFonts;
+    use PatchesIosFonts;
+
     protected $signature = 'native:jump-client:patch-shell';
 
     protected $description = 'Re-apply the Jump dual-mode event fork to the generated shell';
@@ -36,10 +39,13 @@ class PatchShellCommand extends NativePluginHookCommand
     public function handle(): int
     {
         if ($this->isIos()) {
+            $this->patchIosFonts();
+
             return $this->patchIos();
         }
 
         if ($this->isAndroid()) {
+            $this->patchAndroidFonts();
             $this->allowAndroidCleartext();
 
             return $this->patchAndroid();
