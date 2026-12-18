@@ -207,6 +207,9 @@ final class SuperNativeRenderer
         if (isset($nodes[0]['top_bar'])) {
             $renderer->topBar($nodes[0]['top_bar'], $data, $canGoBack, $screen);
             array_shift($nodes);
+        } elseif (isset($nodes[0]) && ! empty($screen['header_background'])
+            && System::platform() === 'ios' && ! self::usesGlassTabs($data, $screen['tabs'] ?? [])) {
+            $renderer->fitCustomHeader($nodes[0]);
         }
 
         Collector::open('column', [
@@ -226,6 +229,38 @@ final class SuperNativeRenderer
             $renderer->glassTabs($tabs, $path);
         } else {
             $renderer->solidTabs($tabs, $path);
+        }
+    }
+
+    /**
+     * The designer reserves 56pt for a mock 50pt status bar. A custom
+     * navigation row can retain it even though Jump already applies the real
+     * safe area. Only adjust the first header, never a card or a later row.
+     */
+    private function fitCustomHeader(array &$viewport): void
+    {
+        $scroll = &$viewport;
+        if ($viewport['type'] === 'column') {
+            // Fixed wallpaper layers precede the scrolling foreground.
+            $last = array_key_last($viewport['children'] ?? []);
+            if ($last === null || ! self::fullLayer($viewport['children'][$last])) {
+                return;
+            }
+            $scroll = &$viewport['children'][$last];
+        }
+        if ($scroll['type'] !== 'scroll_view' || ($scroll['children'][0]['type'] ?? null) !== 'column'
+            || ! isset($scroll['children'][0]['children'][0])) {
+            return;
+        }
+        $header = &$scroll['children'][0]['children'][0];
+        if (! in_array($header['type'], ['row', 'column'], true)
+            || ! array_any($header['children'] ?? [], static fn ($node) => $node['type'] === 'pressable' && $node['to'] === 'back')) {
+            return;
+        }
+        $spacing = TailwindParser::parse($this->classes($header['attrs']['class'] ?? ''));
+        $bottom = $spacing['paddingBottom'] ?? $spacing['padding'] ?? 6;
+        if (($spacing['paddingTop'] ?? null) == 56 && is_numeric($bottom) && $bottom >= 0 && $bottom <= 24) {
+            $header['attrs']['class'] .= " pt-[{$bottom}]";
         }
     }
 

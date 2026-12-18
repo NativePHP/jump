@@ -798,6 +798,51 @@ it('uses the custom contact header paint behind the status bar independently fro
     expect($preview->tree()['props']['ref'] ?? null)->toBe('jump-supernative-header-EFEFEF-232323');
 });
 
+it('reserves the iOS status area once above a custom conversation header', function (string $platform, string $spacing, int $top, int $bottom, bool $back = true, bool $wallpaper = false) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['header_background'] = 'bg-[#AAFFCC]';
+    $snapshot['screens'][0]['nodes'] = [
+        ['type' => 'scroll_view', 'attrs' => ['class' => 'w-full h-full safe-area bg-white', 'scroll_anchor' => 'bottom'], 'children' => [
+            ['type' => 'column', 'attrs' => ['class' => 'w-full items-stretch'], 'children' => [
+                ['type' => 'row', 'attrs' => ['class' => "w-full bg-[#AAFFCC] px-4 {$spacing}"], 'children' => [
+                    ['type' => 'pressable', 'to' => $back ? 'back' : '/s2', 'children' => [['type' => 'text', 'attrs' => ['text' => 'Back']]]],
+                    ['type' => 'pressable', 'to' => '/s2', 'children' => [['type' => 'text', 'attrs' => ['text' => 'Open profile']]]],
+                ]],
+                ['type' => 'row', 'attrs' => ['class' => 'w-full pt-[56] pb-3'], 'children' => [['type' => 'text', 'attrs' => ['text' => 'History']]]],
+            ]],
+        ]],
+    ];
+    if ($wallpaper) {
+        $scroll = $snapshot['screens'][0]['nodes'][0];
+        $scroll['attrs']['class'] = 'absolute inset-0 safe-area';
+        $snapshot['screens'][0]['nodes'][0] = ['type' => 'column', 'attrs' => ['class' => 'w-full h-full'], 'children' => [
+            ['type' => 'column', 'attrs' => ['class' => 'absolute inset-0 bg-white']],
+            $scroll,
+        ]];
+    }
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    $root = $preview->tree();
+    $viewport = $root['children'][0]['children'][0];
+    $scroll = $wallpaper ? $viewport['children'][1] : $viewport;
+    [$header, $history] = $scroll['children'][0]['children'];
+    expect($root['layout']['safe_area'])->toBe(1)
+        ->and($root['props']['ref'] ?? '')->toBe($platform === 'ios' ? 'jump-supernative-header-AAFFCC-AAFFCC' : '')
+        ->and($scroll['layout']['safe_area'] ?? 0)->toBe(0)
+        ->and($scroll['props']['scroll_anchor'])->toBe('bottom')
+        ->and($history['layout']['padding'][0])->toEqual(56)
+        ->and($header['layout']['padding'])->toEqual([$top, 16, $bottom, 16]);
+    $preview->tap('Open profile')->assertSee('Morning swim');
+})->with([
+    'mock status bar' => ['ios', 'pt-[56] pb-3', 12, 12],
+    'wallpaper' => ['ios', 'pt-14 pb-4', 16, 16, true, true],
+    'no bottom utility' => ['ios', 'pt-[56]', 6, 0],
+    'normal header' => ['ios', 'pt-5 pb-3', 20, 12],
+    'large heading' => ['ios', 'pt-[88] pb-3', 88, 12],
+    'symmetric padding' => ['ios', 'py-14', 56, 56],
+    'ordinary card' => ['ios', 'pt-[56] pb-3', 56, 12, false],
+    'Android' => ['android', 'pt-[56] pb-3', 56, 12],
+]);
+
 it('marks the active live preview, never a sample or the next screen', function () {
     $frame = liveJumpScreen('Active');
     $frame['screen']['header_background'] = 'bg-[#7455AA] dark:bg-[#151515]';
