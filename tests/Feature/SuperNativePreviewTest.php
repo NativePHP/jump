@@ -8,6 +8,7 @@ use Native\Mobile\Events\Async\AsyncTaskFailed;
 use Native\Mobile\Events\Async\AsyncTaskFinished;
 use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Events\Scanner\CodeScanned;
+use Native\Mobile\Facades\Device;
 use Native\Mobile\Support\AsyncTaskRunner;
 use Native\Mobile\Support\AsyncTaskTransport;
 use Native\Mobile\Testing\Native;
@@ -148,6 +149,38 @@ function jumpNavigationBar(string $title, bool $back = true, array $actions = []
         'children' => [['type' => 'text', 'attrs' => ['text' => 'Legacy fallback']]],
     ];
 }
+
+it('refreshes clock text in cached previews at local midnight without another live read', function (bool $live) {
+    $snapshot = $live ? liveJumpSnapshot() : jumpPreviewSnapshot();
+    $frame = liveJumpScreen('{today} is user text');
+    $screen = $live ? $frame['screen'] : $snapshot['screens'][0];
+    $bar = jumpNavigationBar('', false);
+    $bar['top_bar']['title_parts'] = [['clock' => 'date:long'], ' ', ['clock' => 'greeting']];
+    $bar['top_bar']['subtitle_parts'] = ['At ', ['clock' => 'time']];
+    array_unshift($screen['nodes'], $bar);
+    $screen['nodes'][] = ['type' => 'text', 'attrs' => [
+        'text' => '', 'text_parts' => [['clock' => 'date:short'], ' · ', ['clock' => 'time:24']],
+    ]];
+    if ($live) {
+        $frame['screen'] = $screen;
+    } else {
+        $snapshot['screens'][0] = $screen;
+    }
+
+    Device::shouldReceive('getTimezone')->andReturn('America/New_York');
+    $frames = Http::sequence()->push($snapshot)->push('', 304)->push('', 304);
+    $preview = liveJumpPreview($live ? Http::response($frame) : null, frames: $frames);
+    $this->travelTo('2026-12-18 04:59:00 UTC');
+    $preview->firePoll('refreshPreview')->assertNavTitle('Thursday, December 17 Good evening')->assertSee('Dec 17 · 23:59');
+    expect($preview->tree()['props']['subtitle'])->toBe('At 11:59 PM');
+    $this->travelTo('2026-12-18 05:00:00 UTC');
+    $preview->firePoll('refreshPreview')->assertNavTitle('Friday, December 18 Good morning')->assertSee('Dec 18 · 00:00');
+    expect($preview->tree()['props']['subtitle'])->toBe('At 12:00 AM');
+    if ($live) {
+        $preview->assertSee('{today} is user text');
+    }
+    expect(liveJumpRequests('live'))->toHaveCount($live ? 1 : 0);
+})->with(['sample' => false, 'live' => true]);
 
 it('hoists a detail title and sends system Back to the preview history', function (string $platform) {
     $snapshot = jumpPreviewSnapshot('Contact Info');

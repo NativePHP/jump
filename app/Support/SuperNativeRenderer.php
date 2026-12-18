@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 use Native\Mobile\Edge\NativeElementCollector as Collector;
 use Native\Mobile\Edge\TailwindParser;
+use Native\Mobile\Facades\Device;
 use Native\Mobile\Facades\System;
 
 /**
@@ -20,6 +22,16 @@ final class SuperNativeRenderer
     private const LEAVES = ['text', 'image', 'icon', 'spacer'];
 
     private const IMAGE = '~^https://(?:images\.unsplash\.com|plus\.unsplash\.com|images\.pexels\.com|i\.pravatar\.cc|randomuser\.me|picsum\.photos)/[a-zA-Z0-9_/.,%=+?&-]+$~D';
+
+    // Match the named clock formats in generated apps. Never accept raw PHP date patterns.
+    private const CLOCK_FORMATS = [
+        'date' => 'l, F j', 'date:long' => 'l, F j', 'date:full' => 'l, F j, Y', 'date:medium' => 'M j, Y',
+        'date:short' => 'M j', 'date:numeric' => 'd/m/Y', 'date:us' => 'm/d/Y', 'date:iso' => 'Y-m-d',
+        'date:weekday' => 'l', 'date:wkd' => 'D', 'date:month' => 'F Y', 'date:day' => 'j',
+        'time' => 'g:i A', 'time:24' => 'H:i', 'datetime' => 'M j, g:i A',
+    ];
+
+    private ?Carbon $clock = null;
 
     private array $screens = [];
 
@@ -364,6 +376,46 @@ final class SuperNativeRenderer
         }
     }
 
+    /** Combine only structured clock values. Ordinary text (including API data) stays literal. */
+    private function displayText(array $input, string $key): string
+    {
+        $fallback = $input[$key] ?? '';
+        $parts = $input[$key.'_parts'] ?? null;
+        if (! is_array($parts) || ! $parts || ! array_is_list($parts) || count($parts) > 128) {
+            return $fallback;
+        }
+
+        $text = '';
+        foreach ($parts as $part) {
+            if (is_string($part) && mb_strlen($part) <= 2000) {
+                $text .= $part;
+
+                continue;
+            }
+            if (! is_array($part) || array_keys($part) !== ['clock'] || ! is_string($part['clock'])) {
+                return $fallback;
+            }
+            $format = $part['clock'];
+            if (! isset(self::CLOCK_FORMATS[$format]) && ! in_array($format, ['greeting', 'date:smart'], true)) {
+                return $fallback;
+            }
+
+            // One local instant for the whole frame, including a cached preview on a new poll.
+            $now = $this->clock ??= rescue(
+                static fn () => Carbon::now(Device::getTimezone() ?: 'UTC'),
+                static fn () => Carbon::now('UTC'),
+                report: false,
+            );
+            $text .= match ($format) {
+                'greeting' => $now->hour < 12 ? 'Good morning' : ($now->hour < 18 ? 'Good afternoon' : 'Good evening'),
+                'date:smart' => 'Today',
+                default => $now->format(self::CLOCK_FORMATS[$format]),
+            };
+        }
+
+        return mb_substr($text, 0, 2000);
+    }
+
     /** Expand theme classes locally so the phone never changes the global Jump theme. */
     private function classes(string $classes): string
     {
@@ -473,7 +525,7 @@ final class SuperNativeRenderer
                 continue;
             }
             if ($kind === 'text') {
-                $attrs['text'] = $input['text'] ?? '';
+                $attrs['text'] = $this->displayText($input, 'text');
                 if (isset($input['font'])) {
                     $attrs['font'] = $input['font'];
                 }
@@ -497,15 +549,16 @@ final class SuperNativeRenderer
     private function topBar(array $bar, array $data, bool $canGoBack, array $screen): void
     {
         $attrs = [
-            'title' => $bar['title'],
+            'title' => $this->displayText($bar, 'title'),
             'display-mode' => $bar['display_mode'],
             'back' => $bar['back'] && $canGoBack,
         ];
         if (isset($bar['font'])) {
             $attrs['font-name'] = $bar['font'];
         }
-        if (($bar['subtitle'] ?? '') !== '') {
-            $attrs['subtitle'] = $bar['subtitle'];
+        $subtitle = $this->displayText($bar, 'subtitle');
+        if ($subtitle !== '') {
+            $attrs['subtitle'] = $subtitle;
         }
         $solid = System::platform() === 'ios'
             ? ($data['ios']['header'] ?? null) === 'solid'

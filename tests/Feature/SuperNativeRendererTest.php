@@ -3,6 +3,7 @@
 use App\Support\SuperNativeRenderer;
 use Native\Mobile\Edge\CallbackRegistry;
 use Native\Mobile\Edge\NativeElementCollector as Collector;
+use Native\Mobile\Facades\Device;
 use Native\Mobile\UI\Theme;
 
 beforeEach(function () {
@@ -91,6 +92,38 @@ it('keeps text literal and ignores remote callback, device and template instruct
         ->and($tree['children'][1]['props']['src'])->toBe('https://images.unsplash.com/photo-123?fit=crop&w=200')
         ->and($registry->expressions())->toBeEmpty()
         ->and(json_encode($tree))->not->toContain('showCamera', 'secret');
+});
+
+it('shares one phone clock across text leaves and falls back to UTC when unavailable', function (?string $zone) {
+    $timezone = date_default_timezone_get();
+    $this->travelTo('2026-12-18 12:00:00 UTC');
+    Device::shouldReceive('getTimezone')->once()->andReturn($zone);
+    $this->preview['screens'][1]['nodes'] = [
+        ['type' => 'text', 'attrs' => ['text_parts' => [['clock' => 'greeting'], ', {user.name}']]],
+        ['type' => 'text', 'attrs' => ['text_parts' => [['clock' => 'date:iso'], ' ', ['clock' => 'time']]]],
+        ['type' => 'text', 'attrs' => ['text_parts' => [str_repeat('я', 1999), ['clock' => 'date:smart']]]],
+    ];
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s2'))->toArray(new CallbackRegistry);
+    expect($tree['children'][0]['props']['text'])->toBe('Good afternoon, {user.name}')
+        ->and($tree['children'][1]['props']['text'])->toBe('2026-12-18 12:00 PM')
+        ->and($tree['children'][2]['props']['text'])->toBe(str_repeat('я', 1999).'T')
+        ->and(date_default_timezone_get())->toBe($timezone);
+})->with([null, 'Invalid/Zone']);
+
+it('keeps fallback text for malformed clock parts without interpreting raw formats or templates', function () {
+    Device::shouldReceive('getTimezone')->never();
+    $bad = [
+        'not a list', [], [['clock' => ['time']]], [['clock' => 'Y-m-d']],
+        [['clock' => 'date', 'extra' => 'x']], ['clock' => 'time'], [123],
+        array_fill(0, 129, ['clock' => 'greeting']),
+    ];
+    $this->preview['screens'][1]['nodes'] = array_map(static fn ($parts) => [
+        'type' => 'text', 'attrs' => ['text' => '{today}', 'text_parts' => $parts],
+    ], $bad);
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s2'))->toArray(new CallbackRegistry);
+    foreach ($tree['children'] as $node) {
+        expect($node['props']['text'])->toBe('{today}');
+    }
 });
 
 it('rejects invalid elements on any screen before accepting an update', function (array $node) {
