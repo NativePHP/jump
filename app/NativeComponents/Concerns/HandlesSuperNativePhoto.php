@@ -196,7 +196,7 @@ trait HandlesSuperNativePhoto
                 ]);
             if ($response->ok() && $response->json('saved') === true) {
                 $this->closeLive();
-                $this->savedUntil = time() + 5;
+                $this->showSaved();
                 $this->loadLive();
             } elseif (in_array($response->status(), [401, 404, 410], true)) {
                 $this->endPreview('The live preview ended. Scan a new code to reconnect.');

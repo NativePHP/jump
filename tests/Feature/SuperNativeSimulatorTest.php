@@ -5,6 +5,7 @@ use Illuminate\Http\Client\ResponseSequence;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Native\Mobile\AsyncTask;
+use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 use NativePHP\JumpClient\Facades\JumpClient;
@@ -51,6 +52,21 @@ function simulatorPreview(ResponseSequence $frames): TestableComponent
 
     return Native::visit('/supernative', platform: 'ios');
 }
+
+test('the native Back button follows paired canvas history without replaying the visit', function () {
+    $snapshot = simulatorSnapshot();
+    array_unshift($snapshot['screens'][2]['nodes'], [
+        'type' => 'row',
+        'top_bar' => ['title' => 'New group', 'display_mode' => 'inline', 'back' => true, 'actions' => []],
+    ]);
+    $visit = simulatorVisit(['/s1', '/s2', '/s3']);
+    $preview = simulatorPreview(Http::sequence()->push($snapshot, 200, $visit)->push('', 304, $visit));
+    $preview->assertNavTitle('New group')->assertDontSee('Done')->assertDontSee('Back')
+        ->emitNative(ShakeDetected::class)->assertSee('Done')->tap('Hide')
+        ->pressBack()->assertSee('Sample Contacts')->assertMissingElement('native_root_stack')
+        ->firePoll('refreshPreview')->assertSee('Sample Contacts')
+        ->pressBack()->assertSee('Sample Chats')->assertNoNavigation();
+});
 
 test('the latest simulator stack follows pushes, tabs and back once even with unchanged markup', function () {
     $push = simulatorVisit(['/s2', '/s3']);

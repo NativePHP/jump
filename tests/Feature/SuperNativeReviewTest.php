@@ -4,6 +4,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\ResponseSequence;
 use Illuminate\Support\Facades\Http;
 use Native\Mobile\AsyncTask;
+use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
@@ -52,7 +53,7 @@ function reviewPreview(ResponseSequence $frames, ?ResponseSequence $live = null,
 
     return Native::visit('/', platform: 'ios')
         ->emitNative(CodeScanned::class, ['data' => 'jump://supernative?ticket='.str_repeat('a', 64), 'format' => 'qr'])
-        ->follow()->tap('Comment')->input('comment', 'Make the button full width');
+        ->follow()->emitNative(ShakeDetected::class)->tap('Comment')->input('comment', 'Make the button full width');
 }
 
 function reviewRequests(string $endpoint): array
@@ -86,6 +87,19 @@ test('a phone edit asks for review once on its completed screen, even when retur
     expect(array_map(fn (Request $read) => $read->header('X-Jump-Edit'), $polls))
         ->toBe([[], [$id], [], [$id], []])
         ->and($polls[3]->header('If-None-Match'))->toBe([$etag]);
+});
+
+test('a hidden review stays out of the app until shake and preserves the current draft', function () {
+    JumpClient::shouldReceive('capturePreview')->once()->andReturn(null);
+    $preview = reviewPreview(Http::sequence()->push(reviewSnapshot())
+        ->push(reviewSnapshot('Updated screen'), 200, ['X-Jump-Edit-Result' => 'changed']));
+    $preview->emitNative(ShakeDetected::class)->assertSet('comment', 'Make the button full width')
+        ->tap('Send to AI')->tap('Hide')->assertDontSee('Comment')
+        ->firePoll('refreshPreview')->assertSee('Updated screen')
+        ->assertDontSee('Did this fix it?')->assertDontSee('Needs work')->assertDontSee('Done')
+        ->emitNative(ShakeDetected::class)->assertSee('Did this fix it?')->assertSee('Needs work')
+        ->tap('Looks good')->tap('Hide')->assertSee('Updated screen')->assertDontSee('Done');
+    expect(reviewRequests('feedback'))->toHaveCount(1);
 });
 
 test('needs work takes a fresh capture only on tap and keeps follow-up attachments optional', function () {

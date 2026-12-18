@@ -15,9 +15,12 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use InvalidArgumentException;
+use Native\Mobile\Attributes\On;
 use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\Layouts\Builders\TabBarOptions;
 use Native\Mobile\Edge\NativeComponent;
+use Native\Mobile\Events\Motion\ShakeDetected;
+use Native\Mobile\Facades\Dialog;
 use NativePHP\JumpClient\Facades\JumpClient;
 use Throwable;
 
@@ -30,8 +33,6 @@ final class SuperNativePreview extends NativeComponent
     private const BASE = 'https://app.supernative.app/jump';
 
     private const LIMIT = 2097152;
-
-    protected bool $hidesNavBar = true;
 
     private ?string $token = null;
 
@@ -80,6 +81,8 @@ final class SuperNativePreview extends NativeComponent
 
     private ?string $editResult = null;
 
+    private ?string $notifiedEdit = null;
+
     private ?SuperNativeLive $frame = null;
 
     private ?string $readError = null;
@@ -99,6 +102,17 @@ final class SuperNativePreview extends NativeComponent
     private bool $writeBlocked = false;
 
     private int $savedUntil = 0;
+
+    private bool $toolsOpen = false;
+
+    #[On(ShakeDetected::class)]
+    public function togglePreviewTools(): void
+    {
+        if (! $this->snapshot || $this->needsAuth() || $this->readError || $this->commentTarget !== null || $this->liveOpen) {
+            return;
+        }
+        $this->toolsOpen = ! $this->toolsOpen;
+    }
 
     public function mount(): void
     {
@@ -138,6 +152,9 @@ final class SuperNativePreview extends NativeComponent
         }
 
         $this->refreshPreview();
+        if ($this->snapshot) {
+            Dialog::toast('Shake for preview controls');
+        }
     }
 
     private static function request(string $credential): PendingRequest
@@ -175,6 +192,14 @@ final class SuperNativePreview extends NativeComponent
         } elseif (in_array($result, ['changed', 'unchanged', 'failed'], true)) {
             $this->editResult = $result;
             $this->sentUntil = 0;
+            if (! $this->toolsOpen && $this->notifiedEdit !== $this->pendingEdits[$this->current]) {
+                $this->notifiedEdit = $this->pendingEdits[$this->current];
+                Dialog::toast(match ($result) {
+                    'changed' => 'Screen updated. Shake to review.',
+                    'failed' => 'Edit failed. Shake to review.',
+                    default => 'No changes made. Shake to review.',
+                });
+            }
         }
     }
 
@@ -367,6 +392,27 @@ final class SuperNativePreview extends NativeComponent
         return TabBarOptions::make()->highlight(SuperNativeRenderer::tabId($this->current))->hidden(false);
     }
 
+    public function onBackPressed(): void
+    {
+        // The whole preview lives at /supernative. The app's Back action
+        // pops its own history. Done still leaves the preview entirely.
+        if ($this->commentTarget !== null || $this->liveOpen) {
+            return;
+        }
+        if ($this->toolsOpen) {
+            $this->toolsOpen = false;
+
+            return;
+        }
+        if ($this->history && ! $this->needsAuth()) {
+            $this->go('back');
+
+            return;
+        }
+
+        parent::onBackPressed();
+    }
+
     public function go(string $destination): void
     {
         if (! $this->snapshot || time() >= $this->expires) {
@@ -469,6 +515,14 @@ final class SuperNativePreview extends NativeComponent
             $this->resetPhoto();
             $this->writeBlocked = true;
             $this->writeError = 'This action is no longer available. Close and refresh before continuing.';
+        }
+    }
+
+    private function showSaved(): void
+    {
+        $this->savedUntil = time() + 5;
+        if (! $this->toolsOpen) {
+            Dialog::toast('Saved');
         }
     }
 
@@ -576,7 +630,7 @@ final class SuperNativePreview extends NativeComponent
             ]);
             if ($response->successful() && $response->json('saved') === true) {
                 $this->closeLive();
-                $this->savedUntil = time() + 5;
+                $this->showSaved();
                 $this->loadLive();
 
                 return;
@@ -612,21 +666,18 @@ final class SuperNativePreview extends NativeComponent
         }
     }
 
-    private function screenName(): string
+    private function currentScreen(): array
     {
-        if ($this->needsAuth()) {
-            return self::AUTH_PAGES[$this->authMode];
-        }
         if ($this->frame) {
-            return trim($this->frame->screen['name']);
-        }
-        foreach ($this->snapshot['screens'] ?? [] as $screen) {
-            if ($screen['path'] === $this->current) {
-                return trim($screen['name'] ?? '');
-            }
+            return $this->frame->screen;
         }
 
-        return '';
+        return array_find($this->snapshot['screens'] ?? [], fn ($screen) => $screen['path'] === $this->current) ?? [];
+    }
+
+    private function screenName(): string
+    {
+        return $this->needsAuth() ? self::AUTH_PAGES[$this->authMode] : trim($this->currentScreen()['name'] ?? '');
     }
 
     public function openComment(): void
@@ -788,6 +839,8 @@ final class SuperNativePreview extends NativeComponent
 
     private function clearAccountContent(): void
     {
+        $this->toolsOpen = false;
+        $this->notifiedEdit = null;
         $this->pendingEdits = [];
         $this->editResult = null;
         $this->closeLive();
@@ -824,7 +877,11 @@ final class SuperNativePreview extends NativeComponent
 
     public function render(): View
     {
+        $bar = $this->needsAuth() || $this->readError ? null : ($this->currentScreen()['nodes'][0]['top_bar'] ?? null);
+
         return view('native.supernative', [
+            'nativeBar' => $bar,
+            'toolsOpen' => $this->toolsOpen,
             ...$this->authView(),
             'photoPath' => $this->photoPath, 'photoBusy' => $this->photoBusy(),
             'data' => $this->snapshot, 'path' => $this->current,

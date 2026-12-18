@@ -10,6 +10,7 @@ use Native\Mobile\Events\Camera\PermissionDenied;
 use Native\Mobile\Events\Camera\PhotoCancelled;
 use Native\Mobile\Events\Camera\PhotoTaken;
 use Native\Mobile\Events\Gallery\MediaSelected;
+use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 
@@ -106,7 +107,7 @@ test('the avatar opens local review and only an explicit upload sends the checke
     expect($copy)->toStartWith($this->root.'/jump-review-')
         ->and(file_exists($path))->toBeFalse()->and(file_get_contents($copy))->toBe($this->jpeg);
     Http::assertSentCount(3);
-    $preview->tap('Upload photo')->assertSee('Saved')->assertDontSee('Upload photo')->call('uploadProfilePhoto');
+    $preview->tap('Upload photo')->emitNative(ShakeDetected::class)->assertSee('Saved')->assertDontSee('Upload photo')->call('uploadProfilePhoto');
     Http::assertSentCount(5);
     Http::assertSent(function (Request $request) {
         if ($request->url() !== PHOTO_PREVIEW_API.'/photo') {
@@ -128,7 +129,7 @@ test('the avatar opens local review and only an explicit upload sends the checke
 })->with(['camera', 'library']);
 
 test('cancelled and denied pickers leave the user free to try again and stale results cannot restart them', function () {
-    $preview = visitJumpProfile()->tap('Live')->tap('Change profile photo');
+    $preview = visitJumpProfile()->emitNative(ShakeDetected::class)->tap('Live')->tap('Change profile photo');
     $first = jumpPhotoPicker($preview);
     $preview->emitNative(PhotoCancelled::class, ['id' => $first])->assertSee('Choose from library');
     $second = jumpPhotoPicker($preview, 'library');

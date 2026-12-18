@@ -2,6 +2,7 @@
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 use NativePHP\JumpClient\Facades\JumpClient;
@@ -76,7 +77,7 @@ test('a signed-out preview presents only local app-specific inputs and sends cre
     expect(appAuthRequests())->toBeEmpty()->and(appAuthRequests('live'))->toBeEmpty()
         ->and(json_encode($preview->tree()))->not->toContain('demo@example.test', 'password-test', str_repeat('e', 64));
     $generation = $preview->instance()->render()->getData()['authGeneration'];
-    $preview->tap('Sign in')->assertSee('Private contact')->assertSee('Comment')->assertSee('Live')
+    $preview->tap('Sign in')->assertSee('Private contact')->assertDontSee('Comment')->emitNative(ShakeDetected::class)->assertSee('Comment')->assertSee('Live')
         ->assertMissingElement('bare_text_input')->call('submitAuth', $generation);
     expect(appAuthRequests())->toHaveCount(1)->and(appAuthRequests('live'))->toHaveCount(1);
     $request = appAuthRequests()[0];
@@ -120,7 +121,7 @@ test('password reset sends only the typed email and returns to a clean login', f
 test('the live menu and bound logout actions ask first and wipe the protected screen after confirmation', function (string $how) {
     $preview = appAuthVisit(Http::sequence()->push(appAuthData(true))->push(appAuthData()),
         Http::response(['signed_in' => false]))->assertSee('Private contact')
-        ->tap('Live')->tap('Log out')->assertSee('Confirm log out')->tap('Cancel')->assertSee('Private contact');
+        ->emitNative(ShakeDetected::class)->tap('Live')->tap('Log out')->assertSee('Confirm log out')->tap('Cancel')->assertSee('Private contact');
     match ($how) {
         'menu' => $preview->tap('Live')->tap('Log out'),
         'path' => $preview->call('go', '/s4'),

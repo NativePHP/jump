@@ -1,43 +1,4 @@
 <column class="w-full h-full bg-theme-background safe-area">
-    <row class="w-full items-center py-2 bg-theme-surface {{ ($data['live'] ?? false) ? 'gap-1 px-2' : 'gap-2 px-3' }}">
-        @if ($canGoBack)
-            <pressable @press="go('back')" class="p-2">
-                <text class="text-sm font-semibold text-theme-primary">Back</text>
-            </pressable>
-        @endif
-        <column class="flex-1">
-            <text :max-lines="1" class="text-xs font-bold text-theme-primary">{{ $updating ? 'Updating…' : ($commentSent ? ($editSent ? 'Sent to AI' : 'Comment sent') : ($saved ? 'Saved' : ($message && $data ? $message : ($data['name'] ?? 'SUPERNATIVE')))) }}</text>
-            <text :max-lines="1" class="text-sm font-semibold text-theme-on-surface">{{ $screenName ?: 'Preview' }}</text>
-        </column>
-        @if (($data['live'] ?? false) && ! $updating && ! $needsAuth)
-            <pressable @press="openLive" class="px-3 py-3 rounded-full bg-theme-surface-variant">
-                <text class="text-sm font-bold text-theme-primary">Live</text>
-            </pressable>
-        @endif
-        @if ($data && ! $readError && ! $updating && ! $needsAuth && ! $editResult)
-            <pressable ref="supernative-capture-preview" @press="openComment" class="px-3 py-3 rounded-full bg-theme-primary">
-                <text class="text-sm font-semibold text-theme-on-primary">Comment</text>
-            </pressable>
-        @endif
-        <pressable @press="leavePreview" class="px-4 py-3 rounded-full bg-theme-surface-variant">
-            <text class="text-sm font-semibold text-theme-on-surface">Done</text>
-        </pressable>
-    </row>
-    @if ($editResult)
-        <row class="w-full items-center gap-1 px-3 py-1 bg-theme-surface-variant">
-            <text class="flex-1 text-sm font-semibold text-theme-on-surface">{{ match ($editResult) {
-                'changed' => 'Did this fix it?',
-                'failed' => 'The edit failed.',
-                default => 'No changes were made.',
-            } }}</text>
-            <pressable @press="dismissEditReview" class="px-2 py-3">
-                <text class="text-sm font-semibold text-theme-on-surface">{{ $editResult === 'changed' ? 'Looks good' : 'Dismiss' }}</text>
-            </pressable>
-            <pressable ref="supernative-capture-preview" @press="openComment" class="rounded-full px-3 py-3 bg-theme-primary">
-                <text class="text-sm font-semibold text-theme-on-primary">Needs work</text>
-            </pressable>
-        </row>
-    @endif
     @if ($needsAuth && $data)
         @include('native.supernative-auth')
     @elseif ($readError)
@@ -49,7 +10,7 @@
             </pressable>
         </column>
     @elseif ($data)
-        @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame))
+        @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame, $canGoBack))
     @else
         <column class="w-full flex-1 px-8 items-center justify-center gap-5">
             <text class="text-lg font-semibold text-center text-theme-on-surface">{{ $message ?? 'Connecting to SuperNative…' }}</text>
@@ -57,6 +18,9 @@
                 <text class="font-semibold text-theme-on-primary">Return to Jump</text>
             </pressable>
         </column>
+    @endif
+    @if ($data && ($toolsOpen || $readError || $needsAuth))
+        @include('native.supernative-tools')
     @endif
     <bottom-sheet :visible="$commentTarget !== null" title="Add comment" :permanent="$sendingComment" @dismiss="closeComment" detents="large">
         @if ($commentTarget)

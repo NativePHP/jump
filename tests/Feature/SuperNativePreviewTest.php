@@ -1,10 +1,12 @@
 <?php
 
+use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Native\Mobile\AsyncTask;
 use Native\Mobile\Events\Async\AsyncTaskFailed;
 use Native\Mobile\Events\Async\AsyncTaskFinished;
+use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Support\AsyncTaskRunner;
 use Native\Mobile\Support\AsyncTaskTransport;
@@ -75,7 +77,7 @@ function feedbackPreview(mixed $feedback, mixed $frames = null): TestableCompone
         '*' => Http::response('', 404),
     ]);
 
-    return scanJumpPreview(str_repeat('c', 64))->tap('View event');
+    return scanJumpPreview(str_repeat('c', 64))->tap('View event')->emitNative(ShakeDetected::class);
 }
 
 function feedbackRequests(): array
@@ -137,6 +139,83 @@ function liveJumpPreview(mixed $live, mixed $writes = null, mixed $frames = null
 
     return scanJumpPreview(str_repeat('t', 64), $platform);
 }
+
+function jumpNavigationBar(string $title, bool $back = true, array $actions = []): array
+{
+    return [
+        'type' => 'row',
+        'top_bar' => compact('title', 'back', 'actions') + ['display_mode' => 'inline', 'subtitle' => ''],
+        'children' => [['type' => 'text', 'attrs' => ['text' => 'Legacy fallback']]],
+    ];
+}
+
+it('hoists a detail title and sends system Back to the preview history', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot('Contact Info');
+    $snapshot['screens'][1]['nodes'] = [
+        jumpNavigationBar('Contact info'),
+        ['type' => 'text', 'attrs' => ['text' => 'Available']],
+    ];
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->tap('View event')
+        ->assertElement('native_root_stack')
+        ->assertSee('Available')->assertDontSee('Done')->assertDontSee('Comment')
+        ->assertDontSee('Legacy fallback')->assertDontSee('Back')->assertDontSee('Contact Info');
+
+    expect($preview->tree()['props'])->toMatchArray(['title' => 'Contact info', 'display_mode' => 'inline', 'back' => true])
+        ->and($preview->tree()['props']['hide_nav_bar'] ?? false)->toBeFalse();
+    $preview->emitNative(ShakeDetected::class)->assertSee('Done')->assertSee('Comment')->assertDontSee('Back')
+        ->assertNavTitle('Contact info')->tap('Hide')->assertDontSee('Done')->assertSee('Available')
+        ->emitNative(ShakeDetected::class)->emitNative(ShakeDetected::class)->assertDontSee('Comment')
+        ->pressBack()->assertSee('Upcoming events')->assertMissingElement('native_root_stack')
+        ->tap('View event')->emitNative(ShakeDetected::class)->tap('Done')->assertMissingElement('native_root_stack')->assertSee('Return to Jump');
+})->with(['ios', 'android']);
+
+it('keeps the native title and tabs in their system slots when preview tools toggle', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['ios'] = ['tab_bar' => 'glass'];
+    $snapshot['screens'][0]['tabs'] = [
+        ['url' => '/s1', 'label' => 'Feed', 'icon' => 'home'],
+        ['url' => '/s2', 'label' => 'Events', 'icon' => 'star'],
+    ];
+    array_unshift($snapshot['screens'][0]['nodes'], jumpNavigationBar('Today'));
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: 'ios');
+    $preview->assertElement('native_root_tabs')->assertNavTitle('Today')
+        ->assertDontSee('Legacy fallback')->assertDontSee('Done')->assertTabActive('Feed')
+        ->emitNative(ShakeDetected::class)->assertSee('Comment')->assertNavTitle('Today')
+        ->pressBack()->assertDontSee('Done')->assertNoNavigation()->assertTabActive('Feed');
+    expect($preview->tree()['props']['back'] ?? false)->toBeFalse();
+});
+
+it('uses the live title and routes a native bar action only to the preview graph', function () {
+    $frame = liveJumpScreen('Current events');
+    array_unshift($frame['screen']['nodes'], jumpNavigationBar('People', false, [
+        ['label' => 'Details', 'icon' => 'info', 'ios' => 'info.circle', 'to' => '/s2', '_press' => 'leavePreview'],
+    ]));
+    $detail = liveJumpScreen('Details loaded', 1);
+    array_unshift($detail['screen']['nodes'], jumpNavigationBar('Online'));
+    $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail)->push($frame), platform: 'ios');
+    $preview->assertNavAction('sn-action-0')->assertDontSee('Legacy fallback');
+    expect($preview->tree()['props']['title'])->toBe('People');
+    $preview->tap('sn-action-0')->assertSee('Details loaded');
+    expect($preview->tree()['props']['title'])->toBe('Online');
+    $preview->pressBack()->assertSee('Current events');
+    expect(liveJumpRequests('action'))->toBeEmpty();
+});
+
+it('rejects unsafe toolbar data before replacing the preview', function (array $changes) {
+    $snapshot = jumpPreviewSnapshot();
+    $row = jumpNavigationBar('Detail');
+    $row['top_bar'] = array_replace($row['top_bar'], $changes);
+    array_unshift($snapshot['screens'][1]['nodes'], $row);
+    SuperNativeRenderer::validate($snapshot);
+})->with([
+    'callback injection' => [['actions' => [['label' => 'Edit', 'to' => "back');leavePreview('"]]]],
+    'unknown route' => [['actions' => [['label' => 'Edit', 'to' => '/s99']]]],
+    'unapproved live action' => [['actions' => [['label' => 'Edit', 'to' => 'action:99']]]],
+    'oversize' => [['title' => str_repeat('a', 2001)]],
+    'unsupported mode' => [['display_mode' => 'custom']],
+    'invalid back' => [['back' => 'true']],
+])->throws(InvalidArgumentException::class);
 
 function liveJumpRequests(string $endpoint = 'action'): array
 {
@@ -539,7 +618,7 @@ test('a live grant loads only the active screen on navigation, manual refresh an
         ->push(liveJumpScreen())->push(liveJumpScreen('Details', 1))
         ->push(liveJumpScreen('Updated', 1))->push(liveJumpScreen('Refreshed', 1))
         ->push(liveJumpScreen('Back at home')), null, $frames)
-        ->assertSee('Current events')->assertDontSee('Sample list')->assertSee('Live')
+        ->assertSee('Current events')->assertDontSee('Sample list')->assertDontSee('Done')->emitNative(ShakeDetected::class)->assertSee('Live')
         ->tap('View event')->assertSee('Details')->assertDontSee('Current events')
         ->firePoll('refreshPreview')->assertSee('Details')
         ->firePoll('refreshPreview')->assertSee('Updated')
@@ -567,7 +646,7 @@ test('a live action opens a native form and sends only reviewed values after exp
         ->call('go', '/s2')->call('openComment')->assertDontSee('Send to AI');
     expect(liveJumpRequests())->toBeEmpty();
     expect(json_encode($preview->tree(), JSON_THROW_ON_ERROR))->not->toContain(str_repeat('d', 64), hash('sha256', 'update'));
-    $preview->tap('Send')->assertSee('Saved')->assertSee('Renamed')->call('sendAction');
+    $preview->tap('Send')->emitNative(ShakeDetected::class)->assertSee('Saved')->assertSee('Renamed')->call('sendAction');
     $writes = liveJumpRequests();
     expect($writes)->toHaveCount(1);
     $body = json_decode($writes[0]->body(), true, flags: JSON_THROW_ON_ERROR);
@@ -582,7 +661,7 @@ test('a live action opens a native form and sends only reviewed values after exp
 
 test('deletion always needs explicit local confirmation, including an action without fields', function () {
     $preview = liveJumpPreview(Http::response(liveJumpScreen()))
-        ->tap('Live')->tap('Remove event')->assertSee('This will delete real data in the app.')
+        ->emitNative(ShakeDetected::class)->tap('Live')->tap('Remove event')->assertSee('This will delete real data in the app.')
         ->tap('Cancel')->call('sendAction')->tap('Live')->tap('Remove event')->dismissSheet('closeLive')
         ->tap('Live')->tap('Remove event');
     expect(liveJumpRequests())->toBeEmpty();
@@ -602,7 +681,7 @@ test('live failure never falls back to a sample or an older screen and the user 
         ->tap('View event')->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Sample detail')
         ->assertDontSee('Comment')->call('go', 'action:23')->assertDontSee('Review changes')
         ->tap('Try again')->assertSee('Sign in to the app in SuperNative, then scan a new live preview code.')
-        ->tap('Try again')->assertSee('Ready')->assertSee('Comment')->assertDontSee('Live data unavailable');
+        ->tap('Try again')->assertSee('Ready')->emitNative(ShakeDetected::class)->assertSee('Comment')->assertDontSee('Live data unavailable');
     expect(liveJumpRequests())->toBeEmpty();
 });
 
@@ -636,7 +715,7 @@ test('an edited action cannot be sent after the target account, action or screen
     $changed = liveJumpScreen('Changed');
     data_set($changed, $key, $value);
     liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push($changed)->push(liveJumpScreen()))
-        ->tap('Live')->tap('Change event')->input('live-field-0', 'Evening swim')->tap('Review changes')
+        ->emitNative(ShakeDetected::class)->tap('Live')->tap('Change event')->input('live-field-0', 'Evening swim')->tap('Review changes')
         ->assertSee('Send')->firePoll('refreshPreview')
         ->assertSee('This action is no longer available. Close and refresh before continuing.')
         ->assertDontSee('Send')->firePoll('refreshPreview')->call('sendAction')->tap('Close');
@@ -674,7 +753,7 @@ test('a live comment uses the displayed screen identity and remains separate fro
     $live = liveJumpScreen('Details', 1);
     $live['screen']['name'] = 'Friday swim';
     liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push($live))
-        ->tap('View event')->tap('Comment')->assertSee('Friday swim')->call('openLive')
+        ->tap('View event')->emitNative(ShakeDetected::class)->tap('Comment')->assertSee('Friday swim')->call('openLive')
         ->call('refreshLive')->call('openAction', 24)->assertDontSee('Delete')
         ->input('comment', 'Move this date')->tap('Send to AI')->assertSee('Comment sent');
     expect(liveJumpRequests())->toBeEmpty()->and(liveJumpRequests('live'))->toHaveCount(2)

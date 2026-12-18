@@ -83,8 +83,8 @@ final class SuperNativeRenderer
         (new self($data, $frame))->checkScreen($frame->screen);
     }
 
-    /** Append to the current Blade render, preserving the shell's header and callback registry. */
-    public static function render(array $data, string $path, ?SuperNativeLive $frame = null): void
+    /** Append to the current Blade render, preserving the shell's callback registry. */
+    public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true): void
     {
         $renderer = new self($data, $frame);
         if (($data['live'] ?? false) && ($frame?->screen['path'] ?? null) !== $path) {
@@ -92,12 +92,19 @@ final class SuperNativeRenderer
         }
         $screen = $frame?->screen ?? $renderer->screens[$path] ?? throw new InvalidArgumentException('Missing preview screen.');
         $renderer->checkScreen($screen);
+        $nodes = $screen['nodes'];
+        // Only the first root row can represent system chrome. Replace its
+        // v1 fallback in place, outside both the scroll view and content box.
+        if (isset($nodes[0]['top_bar'])) {
+            $renderer->topBar($nodes[0]['top_bar'], $data, $canGoBack);
+            array_shift($nodes);
+        }
 
         Collector::open('column', [
             'class' => $renderer->classes('w-full flex-1 bg-theme-background'),
             'native-key' => 'preview-'.substr($path, 1),
         ]);
-        $renderer->nodes($screen['nodes']);
+        $renderer->nodes($nodes);
         Collector::close();
 
         // Keep the bar outside the flexible content so short screens still
@@ -129,6 +136,28 @@ final class SuperNativeRenderer
         }
         $count = 0;
         $this->checkNodes($screen['nodes'] ?? null, 1, $count);
+        $bar = $screen['nodes'][0]['top_bar'] ?? null;
+        if ($bar === null) {
+            return;
+        }
+        if ($screen['nodes'][0]['type'] !== 'row' || ! is_array($bar)
+            || ! is_bool($bar['back'] ?? null) || ! in_array($bar['display_mode'] ?? null, ['inline', 'large'], true)
+            || ! is_array($bar['actions'] ?? null) || ! array_is_list($bar['actions']) || count($bar['actions']) > 3) {
+            throw new InvalidArgumentException('Invalid preview top bar.');
+        }
+        self::text($bar['title'] ?? null, 2000);
+        self::text($bar['subtitle'] ?? '', 2000);
+        foreach ($bar['actions'] as $action) {
+            self::text($action['label'] ?? null, 80);
+            $this->checkDestination($action['to'] ?? null);
+        }
+    }
+
+    private function checkDestination(mixed $to): void
+    {
+        if (! is_string($to) || ($to !== 'back' && ! isset($this->screens[$to]) && ! isset($this->destinations[$to]))) {
+            throw new InvalidArgumentException('Invalid preview destination.');
+        }
     }
 
     private function checkNodes(mixed $nodes, int $depth, int &$count): void
@@ -144,10 +173,7 @@ final class SuperNativeRenderer
                 throw new InvalidArgumentException('Invalid preview attributes.');
             }
             if ($type === 'pressable') {
-                $to = $node['to'] ?? null;
-                if (! is_string($to) || ($to !== 'back' && ! isset($this->screens[$to]) && ! isset($this->destinations[$to]))) {
-                    throw new InvalidArgumentException('Invalid preview destination.');
-                }
+                $this->checkDestination($node['to'] ?? null);
             }
             if (in_array($type, self::CONTAINERS, true)) {
                 if ($children !== []) {
@@ -213,7 +239,7 @@ final class SuperNativeRenderer
             $kind = $node['type'];
             $input = $node['attrs'] ?? [];
             $class = $this->classes($input['class'] ?? '');
-            // Full-height designs must share the screen with the exit control and tabs.
+            // Full-height designs share the screen with their tabs.
             if ($root) {
                 $class = preg_replace('/(?<!\S)h-full(?!\S)/', 'flex-1', $class);
             }
@@ -250,6 +276,40 @@ final class SuperNativeRenderer
             }
             Collector::leaf($kind, $attrs);
         }
+    }
+
+    private function topBar(array $bar, array $data, bool $canGoBack): void
+    {
+        $attrs = [
+            'title' => $bar['title'],
+            'display-mode' => $bar['display_mode'],
+            'back' => $bar['back'] && $canGoBack,
+        ];
+        if (($bar['subtitle'] ?? '') !== '') {
+            $attrs['subtitle'] = $bar['subtitle'];
+        }
+        $solid = System::platform() === 'ios'
+            ? ($data['ios']['header'] ?? null) === 'solid'
+            : ($data['android']['style'] ?? null) === 'classic';
+        if ($solid) {
+            $mode = System::isDarkMode() ? 'dark' : 'light';
+            $attrs['background-color'] = $this->colors[$mode]['background'] ?? $this->colors['light']['background'] ?? null;
+        }
+
+        Collector::open('top_bar', $attrs);
+        foreach ($bar['actions'] as $index => $action) {
+            // Never accept a callback, external URL or native event from a snapshot.
+            Collector::leaf('top_bar_action', [
+                'id' => 'sn-action-'.$index,
+                'ref' => 'sn-action-'.$index,
+                'label' => $action['label'],
+                'icon' => self::icon($action['icon'] ?? null),
+                'ios-icon' => self::icon($action['ios'] ?? null),
+                'android-icon' => self::icon($action['icon'] ?? null),
+                '_press' => "go('{$action['to']}')",
+            ]);
+        }
+        Collector::close();
     }
 
     public static function tabId(string $path): string
