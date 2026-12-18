@@ -47,6 +47,8 @@ final class SuperNativePreview extends NativeComponent
 
     private array $history = [];
 
+    private ?string $lastSimulatorVisit = null;
+
     private ?string $message = null;
 
     private int $missed = 0;
@@ -182,7 +184,70 @@ final class SuperNativePreview extends NativeComponent
         $this->editResult = null;
     }
 
-    #[Poll(4000)]
+    /**
+     * Apply each simulator visit once. Repeated relay responses must not pull
+     * someone back after they navigate independently on the phone. Only change
+     * pages here: go() can execute actions and request a logout.
+     */
+    private function followSimulator(Response $response): bool
+    {
+        $header = $response->header('X-Jump-Navigation');
+        if (! is_string($header) || $header === '' || strlen($header) > 1024) {
+            return false;
+        }
+        $visit = json_decode($header, false, 4);
+        $id = $visit->id ?? null;
+        $stack = $visit->stack ?? null;
+        if (! is_string($id) || ! Str::isUuid($id) || $id === $this->lastSimulatorVisit
+            || ! is_array($stack) || ! $stack || count($stack) > 33) {
+            return false;
+        }
+        $paths = array_column($this->snapshot['screens'], 'path');
+        foreach ($stack as $path) {
+            if (! is_string($path) || ! in_array($path, $paths, true)) {
+                return false;
+            }
+        }
+
+        // Never move a draft, credentials, or a pending write to another page.
+        $this->lastSimulatorVisit = $id;
+        if ($this->commentTarget !== null || $this->liveOpen || $this->checkingAccess || $this->authBusy) {
+            return false;
+        }
+
+        $target = array_pop($stack);
+        if ($this->authHost !== null) {
+            $auth = $this->snapshot['auth'];
+            $authPaths = array_intersect_key($auth, self::AUTH_PAGES);
+            if ($this->needsAuth()) {
+                $mode = array_search($target, $authPaths, true);
+                if ($mode !== false && $mode !== $this->authMode && ! $this->authInput) {
+                    $this->authPage($mode);
+                }
+
+                return false;
+            }
+
+            // Signed-in previews never follow Back into a sign-in screen.
+            $reserved = [...$authPaths, $auth['logout'] ?? null];
+            if (in_array($target, $reserved, true)) {
+                return false;
+            }
+            $stack = array_values(array_diff($stack, $reserved));
+        }
+
+        $this->history = $stack;
+        if ($target === $this->current) {
+            return false;
+        }
+
+        $this->current = $target;
+        $this->editResult = null;
+
+        return true;
+    }
+
+    #[Poll(2000)]
     public function refreshPreview(): void
     {
         if ($this->token === null || $this->sendingComment) {
@@ -217,14 +282,15 @@ final class SuperNativePreview extends NativeComponent
                 $this->updating = false;
                 $this->missed = 0;
                 $this->message = null;
+                $moved = $this->followSimulator($response);
                 if ($this->snapshot['live'] ?? false) {
                     // The edit may finish between polls, or the receipt may
                     // arrive just after the relay served the changed markup.
                     $receipt = $response->header('X-Jump-Edit-Result');
-                    if ($resuming || ($receipt && $receipt !== $this->editResult && ! $this->readError)) {
+                    if ($moved || $resuming || ($receipt && $receipt !== $this->editResult && ! $this->readError)) {
                         $this->loadLive();
                     }
-                } else {
+                } elseif (! $moved) {
                     $this->receiveEditResult($response);
                 }
 
@@ -258,6 +324,7 @@ final class SuperNativePreview extends NativeComponent
             $this->etag = is_string($etag) && preg_match('/^"[a-f0-9]{64}"$/D', $etag) ? $etag : null;
             $this->missed = 0;
             $this->message = null;
+            $moved = $this->followSimulator($response);
             if ($this->needsAuth()) {
                 $this->current = $data['auth'][$this->authMode] ?? '';
 
@@ -272,7 +339,7 @@ final class SuperNativePreview extends NativeComponent
             }
             if (! in_array($this->current, $paths, true)) {
                 $this->current = $data['home'];
-            } elseif (! ($data['live'] ?? false)) {
+            } elseif (! $moved && ! ($data['live'] ?? false)) {
                 $this->receiveEditResult($response);
             }
             $this->history = array_values(array_intersect($this->history, $paths));
@@ -280,7 +347,7 @@ final class SuperNativePreview extends NativeComponent
                 // A protected API denied access but the grant is still signed
                 // in. Do not recursively repeat that read on another 403.
                 $this->readError = 'This account does not have access. Refresh or log out from Live.';
-            } elseif (($data['live'] ?? false) && ($resuming || $this->etag === null || $this->etag !== $previousTag)) {
+            } elseif (($data['live'] ?? false) && ($moved || $resuming || $this->etag === null || $this->etag !== $previousTag)) {
                 $this->loadLive();
             }
         } catch (ConnectionException) {
@@ -738,6 +805,7 @@ final class SuperNativePreview extends NativeComponent
     {
         $this->clearAccountContent();
         $this->resetAuthForm();
+        $this->lastSimulatorVisit = null;
         $this->authHost = $this->token = $this->etag = $this->snapshot = null;
         $this->message = $message;
     }
