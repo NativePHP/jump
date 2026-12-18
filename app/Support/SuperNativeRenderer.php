@@ -89,6 +89,43 @@ final class SuperNativeRenderer
         (new self($data, $frame))->checkScreen($frame->screen);
     }
 
+    /**
+     * V4 extends the outer screen's paint under the status area. The root is
+     * Jump's, so copy just the full-size viewport's paint, never the layout,
+     * header buttons, composer or a child card. System bars own their insets.
+     */
+    public static function shellClasses(?array $data, string $path, ?SuperNativeLive $frame = null): string
+    {
+        if (! $data) {
+            return 'w-full h-full bg-theme-background safe-area';
+        }
+
+        $renderer = new self($data, $frame);
+        $screen = $frame?->screen ?? $renderer->screens[$path] ?? [];
+        $top = isset($screen['nodes'][0]['top_bar']);
+        $chrome = $top || self::usesGlassTabs($data, $screen['tabs'] ?? []);
+        $viewport = $screen['nodes'][$top ? 1 : 0] ?? [];
+        $paint = [];
+        if (in_array($viewport['type'] ?? null, ['scroll_view', 'column'], true)) {
+            $classes = explode(' ', $renderer->classes($viewport['attrs']['class'] ?? ''));
+            if (in_array('w-full', $classes, true) && in_array('h-full', $classes, true)) {
+                $paint = array_filter($classes, static fn ($class) => preg_match('/^(?:(?:dark|ios|android):)*(?:bg|from|via|to)-/', $class));
+            }
+        }
+        if (! array_any($paint, static fn ($class) => str_starts_with($class, 'bg-'))) {
+            array_unshift($paint, $renderer->classes('bg-theme-background'));
+        }
+
+        return 'w-full h-full '.implode(' ', $paint).($chrome ? '' : ' safe-area');
+    }
+
+    private static function usesGlassTabs(array $data, array $tabs): bool
+    {
+        return count($tabs) >= 2 && ($data['ios']['tab_bar'] ?? null) === 'glass'
+            && count(array_unique(array_column($tabs, 'url'))) === count($tabs)
+            && System::platform() === 'ios';
+    }
+
     /** Append to the current Blade render, preserving the shell's callback registry. */
     public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true): void
     {
@@ -119,9 +156,7 @@ final class SuperNativeRenderer
         if (count($tabs) < 2) {
             return;
         }
-        if (($data['ios']['tab_bar'] ?? null) === 'glass'
-            && count(array_unique(array_column($tabs, 'url'))) === count($tabs)
-            && System::platform() === 'ios') {
+        if (self::usesGlassTabs($data, $tabs)) {
             $renderer->glassTabs($tabs, $path);
         } else {
             $renderer->solidTabs($tabs, $path);
@@ -259,9 +294,31 @@ final class SuperNativeRenderer
         return is_string($name) && preg_match('/^[a-zA-Z0-9_.-]{1,80}$/D', $name) ? $name : null;
     }
 
-    private function nodes(array $nodes, bool $root = true): void
+    /** Only a fixed, edge-to-edge layer of the viewport can be a wallpaper. */
+    private static function fullLayer(array $node): bool
     {
-        foreach ($nodes as $node) {
+        $classes = preg_split('/\s+/', $node['attrs']['class'] ?? '');
+
+        return in_array('absolute', $classes, true) && (
+            in_array('inset-0', $classes, true)
+            || (! array_diff(['left-0', 'right-0', 'top-0', 'bottom-0'], $classes))
+            || ! array_diff(['w-full', 'h-full'], $classes)
+        );
+    }
+
+    private static function decorative(array $node): bool
+    {
+        if ($node['type'] === 'image') {
+            return $node['attrs']['src'] !== 'jump:portrait';
+        }
+
+        return in_array($node['type'], ['column', 'row'], true)
+            && array_all($node['children'] ?? [], self::decorative(...));
+    }
+
+    private function nodes(array $nodes, bool $root = true, bool $backdrop = false): void
+    {
+        foreach ($nodes as $index => $node) {
             $kind = $node['type'];
             $input = $node['attrs'] ?? [];
             $class = $this->classes($input['class'] ?? '');
@@ -270,6 +327,13 @@ final class SuperNativeRenderer
                 $class = preg_replace('/(?<!\S)h-full(?!\S)/', 'flex-1', $class);
             }
             $attrs = ['class' => $class];
+            if ($backdrop && self::fullLayer($node) && self::decorative($node)) {
+                // Local marker only. The iOS renderer expands this fixed paint,
+                // never the scroller or the controls in front of it.
+                $attrs['ref'] = 'jump-supernative-backdrop-'.$index;
+                $attrs['morph'] = 'none';
+                $attrs['class'] .= ' inset-0';
+            }
             if (in_array($kind, self::CONTAINERS, true)) {
                 if ($kind === 'scroll_view' && ($input['horizontal'] ?? null) === true) {
                     $attrs['horizontal'] = true;
@@ -280,7 +344,15 @@ final class SuperNativeRenderer
                     $attrs['_press'] = "go('{$node['to']}')";
                 }
                 Collector::open($kind, $attrs);
-                $this->nodes($node['children'] ?? [], false);
+                $children = $node['children'] ?? [];
+                $last = $children[array_key_last($children)] ?? null;
+                // NativeMarkup places the fixed background layers first, then
+                // a full-size scrolling foreground. Leave all other trees alone.
+                $layers = $root && $index === 0 && $kind === 'column'
+                    && ! array_diff(['w-full', 'h-full'], preg_split('/\s+/', $input['class'] ?? ''))
+                    && ($last['type'] ?? null) === 'scroll_view' && self::fullLayer($last)
+                    && System::platform() === 'ios';
+                $this->nodes($children, false, $layers);
                 Collector::close();
 
                 continue;

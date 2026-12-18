@@ -782,3 +782,94 @@ test('a live comment uses the displayed screen identity and remains separate fro
     expect(liveJumpRequests())->toBeEmpty()->and(liveJumpRequests('live'))->toHaveCount(2)
         ->and(array_column(feedbackRequests()[0]->data(), 'contents', 'name')['screen'])->toBe('/s2');
 });
+
+it('paints the project viewport behind native chrome and keeps chat history and its composer in place', function (string $platform) {
+    $data = jumpPreviewSnapshot();
+    $data['theme'] = ['light' => ['background' => '#112233'], 'dark' => ['background' => '#223344']];
+    $data['screens'][0]['nodes'] = [
+        jumpNavigationBar('Hush', false),
+        ['type' => 'scroll_view', 'attrs' => ['class' => 'w-full h-full bg-[#FAEEE0] dark:bg-[#0A202E] safe-area', 'scroll_anchor' => 'bottom'], 'children' => [
+            ['type' => 'text', 'attrs' => ['text' => 'First message']],
+            ['type' => 'text', 'attrs' => ['text' => 'Last message']],
+        ]],
+        ['type' => 'column', 'attrs' => ['class' => 'w-full bg-[#EF1234]'], 'children' => [
+            ['type' => 'pressable', 'to' => '/s2', 'children' => [['type' => 'text', 'attrs' => ['text' => 'Open profile']]]],
+        ]],
+    ];
+    $preview = liveJumpPreview(null, frames: Http::response($data), platform: $platform);
+    $preview->assertNavTitle('Hush')->assertDontSee('Legacy fallback');
+    $root = $preview->tree()['children'][0];
+    [$history, $composer] = $root['children'][0]['children'];
+
+    expect($root['style']['bg_color'])->toBe('#FAEEE0')
+        ->and($root['props']['dark_bg_color'])->toBe('#0A202E')
+        ->and($root['layout']['safe_area'] ?? 0)->toBe(0)
+        ->and($history['layout']['safe_area'] ?? 0)->toBe(0)
+        ->and($history['props']['scroll_anchor'])->toBe('bottom')
+        ->and(array_column(array_column($history['children'], 'props'), 'text'))->toBe(['First message', 'Last message'])
+        ->and($composer['style']['bg_color'])->toBe('#EF1234');
+
+    $preview->emitNative(ShakeDetected::class)->assertSee('Comment')->tap('Hide')->tap('Open profile')->assertSee('Morning swim');
+    expect($preview->tree()['style']['bg_color'])->toBe('#112233')
+        ->and($preview->tree()['props']['dark_bg_color'])->toBe('#223344')
+        ->and($preview->tree()['layout']['safe_area'])->toBe(1);
+})->with(['ios', 'android']);
+
+it('leaves insets to real glass tabs and protects controls next to ordinary tabs', function (string $platform, string $style, bool $native) {
+    $data = jumpPreviewSnapshot();
+    $data['ios']['tab_bar'] = $style;
+    $data['theme']['light']['surface'] = '#FAF7F1';
+    $data['screens'][0]['tabs'] = [['url' => '/s1', 'label' => 'Chats'], ['url' => '/s2', 'label' => 'Contacts']];
+    $data['screens'][0]['nodes'] = [[
+        'type' => 'column',
+        'attrs' => ['class' => 'w-full h-full bg-theme-surface absolute rounded-full p-8 safe-area-bottom'],
+        'children' => [['type' => 'scroll_view', 'children' => $data['screens'][0]['nodes']]],
+    ]];
+    $preview = liveJumpPreview(null, frames: Http::response($data), platform: $platform)->assertSee('Upcoming events');
+    $root = $native ? array_last($preview->tree()['children']) : $preview->tree();
+
+    expect($root['layout']['safe_area'] ?? 0)->toBe($native ? 0 : 1)
+        ->and($root['style']['bg_color'])->toBe('#FAF7F1')
+        ->and($root['style']['border_radius'] ?? 0)->toBe(0)
+        ->and($root['layout']['padding_top'] ?? 0)->toBe(0);
+})->with([['ios', 'glass', true], ['ios', 'solid', false], ['android', 'glass', false]]);
+
+it('uses the live screen color and ignores a nested card color when leaving it', function () {
+    $frame = liveJumpScreen('Current events');
+    $frame['screen']['nodes'] = [['type' => 'scroll_view', 'attrs' => ['class' => 'w-full h-full bg-[#204162]'], 'children' => $frame['screen']['nodes']]];
+    $detail = liveJumpScreen('Real detail', 1);
+    $detail['screen']['nodes'][0]['attrs']['class'] = 'bg-[#EF1234]';
+    $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail), platform: 'ios');
+    expect($preview->tree()['style']['bg_color'])->toBe('#204162');
+    $preview->tap('View event')->assertSee('Real detail');
+    expect($preview->tree()['style']['bg_color'])->not->toBe('#204162', '#EF1234')
+        ->and($preview->tree()['layout']['safe_area'])->toBe(1);
+});
+
+it('extends only decorative layers behind a chat without moving the scroller, controls, or composer', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $layer = ['type' => 'image', 'attrs' => ['class' => 'absolute inset-0 object-cover', 'src' => 'https://images.unsplash.com/photo-123']];
+    $overlay = ['type' => 'column', 'attrs' => ['class' => 'absolute w-full h-full bg-gradient-to-b from-black to-transparent']];
+    $link = ['type' => 'pressable', 'to' => '/s2', 'attrs' => ['class' => 'absolute inset-0', 'ref' => 'jump-supernative-backdrop-fake'], 'children' => [['type' => 'text', 'attrs' => ['text' => 'Open profile']]]];
+    $chip = ['type' => 'column', 'attrs' => ['class' => 'absolute inset-0'], 'children' => [$link]];
+    $chat = ['type' => 'scroll_view', 'attrs' => ['class' => 'absolute top-0 right-0 bottom-0 left-0', 'scroll_anchor' => 'bottom'], 'children' => [$layer, ...$snapshot['screens'][0]['nodes']]];
+    $snapshot['screens'][0]['nodes'] = [
+        ['type' => 'column', 'attrs' => ['class' => 'w-full h-full bg-[#223344]'], 'children' => [$layer, $overlay, $chip, $chat]],
+        ['type' => 'column', 'children' => [['type' => 'text', 'attrs' => ['text' => 'Composer']]]],
+    ];
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    $preview->assertSee('Upcoming events')->assertSee('Composer');
+    $tree = $preview->tree();
+    [$viewport, $composer] = $tree['children'][0]['children'];
+    [$image, $shade, $control, $scroller] = $viewport['children'];
+    expect($tree['layout']['safe_area'])->toBe(1)
+        ->and($image['props']['ref'] ?? null)->toBe($platform === 'ios' ? 'jump-supernative-backdrop-0' : null)
+        ->and($shade['props']['ref'] ?? null)->toBe($platform === 'ios' ? 'jump-supernative-backdrop-1' : null)
+        ->and($control['props']['ref'] ?? null)->toBeNull()
+        ->and($control['children'][0]['props']['ref'] ?? null)->toBeNull()
+        ->and($scroller['props']['ref'] ?? null)->toBeNull()
+        ->and($scroller['props']['scroll_anchor'])->toBe('bottom')
+        ->and($scroller['children'][0]['props']['ref'] ?? null)->toBeNull()
+        ->and($composer['props']['ref'] ?? null)->toBeNull();
+    $preview->tap('Open profile')->assertSee('Morning swim');
+})->with(['ios', 'android']);

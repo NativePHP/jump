@@ -22,6 +22,7 @@ use Native\Mobile\Plugins\Commands\NativePluginHookCommand;
 class PatchShellCommand extends NativePluginHookCommand
 {
     use PatchesAndroidFonts;
+    use PatchesIosBackdrops;
     use PatchesIosFonts;
     use PatchesIosSymbols;
 
@@ -40,6 +41,7 @@ class PatchShellCommand extends NativePluginHookCommand
     public function handle(): int
     {
         if ($this->isIos()) {
+            $this->patchIosBackdrops();
             $this->patchIosFonts();
             $this->patchIosSymbols();
 

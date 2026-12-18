@@ -1,4 +1,4 @@
-<column class="w-full h-full bg-theme-background safe-area">
+<column class="{{ \App\Support\SuperNativeRenderer::shellClasses($needsAuth || $readError ? null : $data, $path, $frame) }}">
     @if ($needsAuth && $data)
         @include('native.supernative-auth')
     @elseif ($readError)
