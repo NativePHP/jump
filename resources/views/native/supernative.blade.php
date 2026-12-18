@@ -133,7 +133,7 @@
                                             <native:bare-text-input ref="live-field-{{ $index }}" :value="$inputs[$index] ?? ''" @change="liveInput({{ $index }})"
                                                 :multiline="$field['type'] === 'multiline'" :min-lines="$field['type'] === 'multiline' ? 3 : 1"
                                                 :placeholder="$field['type'] === 'date' ? 'YYYY-MM-DD' : $field['label']"
-                                                :keyboard="in_array($field['type'], ['email', 'phone', 'number', 'decimal', 'url'], true) ? $field['type'] : 'text'"
+                                                :keyboard="$field['keyboard'] ?? (in_array($field['type'], ['email', 'phone', 'number', 'decimal', 'url'], true) ? $field['type'] : 'text')"
                                                 max-length="2000" class="w-full p-4 rounded-2xl bg-theme-surface-variant text-theme-on-surface"/>
                                         @endif
                                     </column>

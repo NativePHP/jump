@@ -12,6 +12,8 @@ final readonly class SuperNativeLive
 {
     private const TYPES = ['text', 'multiline', 'email', 'phone', 'number', 'decimal', 'url', 'date', 'select', 'toggle', 'emoji'];
 
+    private const KEYBOARDS = ['text', 'number', 'email', 'phone', 'url', 'decimal'];
+
     private const SENSITIVE = '/pass[\s_-]?(?:word|wd|phrase|code)|secret|(?:api|private)[\s_-]?key|token|credential|bearer|authorization|\b(?:auth|pin|otp|mfa)\b/i';
 
     private function __construct(
@@ -96,6 +98,8 @@ final readonly class SuperNativeLive
                     || ! self::label($field['label'] ?? null, 80)
                     || preg_match(self::SENSITIVE, $name.' '.$field['label'])
                     || ! in_array($field['type'] ?? null, self::TYPES, true) || ! is_bool($field['required'] ?? null)
+                    || (isset($field['keyboard']) && (! in_array($field['keyboard'], self::KEYBOARDS, true)
+                        || ($field['type'] !== 'multiline' && ! in_array($field['type'], self::KEYBOARDS, true))))
                     || ! is_array($options) || ! array_is_list($options) || count($options) > 30
                     || ($field['type'] === 'select' && ! $options)) {
                     throw new InvalidArgumentException('Invalid live field.');

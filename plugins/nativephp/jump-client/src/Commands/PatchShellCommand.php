@@ -23,6 +23,7 @@ class PatchShellCommand extends NativePluginHookCommand
 {
     use PatchesAndroidFonts;
     use PatchesIosFonts;
+    use PatchesIosSymbols;
 
     protected $signature = 'native:jump-client:patch-shell';
 
@@ -40,6 +41,7 @@ class PatchShellCommand extends NativePluginHookCommand
     {
         if ($this->isIos()) {
             $this->patchIosFonts();
+            $this->patchIosSymbols();
 
             return $this->patchIos();
         }

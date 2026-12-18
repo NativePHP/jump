@@ -659,6 +659,26 @@ test('a live action opens a native form and sends only reviewed values after exp
         ]);
 });
 
+test('live actions use the selected keyboard while preserving field validation and multiline behavior', function (string $platform) {
+    $frame = liveJumpScreen();
+    $frame['actions'][0]['fields'] = [
+        ['name' => 'title', 'label' => 'Name', 'type' => 'text', 'keyboard' => 'number', 'required' => true, 'options' => []],
+        ['name' => 'email', 'label' => 'Email', 'type' => 'email', 'keyboard' => 'text', 'required' => true, 'options' => []],
+        ['name' => 'amount', 'label' => 'Amount', 'type' => 'decimal', 'required' => false, 'options' => []],
+        ['name' => 'notes', 'label' => 'Notes', 'type' => 'multiline', 'keyboard' => 'phone', 'required' => false, 'options' => []],
+    ];
+    $preview = liveJumpPreview(Http::response($frame), platform: $platform)->tap('Update event');
+    foreach (['Name' => 'number', 'Email' => 'text', 'Amount' => 'decimal', 'Notes' => 'phone'] as $label => $keyboard) {
+        $preview->assertElement('bare_text_input', fn (array $node) => ($node['props']['placeholder'] ?? null) === $label
+            && ($node['props']['keyboard'] ?? null) === $keyboard
+            && ($label !== 'Notes' || ($node['props']['multiline'] ?? false)));
+    }
+    $preview->input('live-field-0', 'Evening swim')->input('live-field-1', 'bad-email')
+        ->tap('Review changes')->assertSee('Check the value for Email.')
+        ->input('live-field-1', 'test@example.com')->tap('Review changes')->assertSee('Evening swim')->assertSee('test@example.com');
+    expect(liveJumpRequests())->toBeEmpty();
+})->with(['ios', 'android']);
+
 test('deletion always needs explicit local confirmation, including an action without fields', function () {
     $preview = liveJumpPreview(Http::response(liveJumpScreen()))
         ->emitNative(ShakeDetected::class)->tap('Live')->tap('Remove event')->assertSee('This will delete real data in the app.')
@@ -705,6 +725,9 @@ test('invalid live frames fail closed before any linked actions or sample conten
     ['actions.0.method', 'GET'],
     ['actions.0.fields.0.name', 'password'],
     ['actions.0.fields.0.type', 'password'],
+    ['actions.0.fields.0.keyboard', 'numberPassword'],
+    ['actions.0.fields.0.keyboard', 'unknown'],
+    ['actions.0.fields.1.keyboard', 'number'],
     ['actions.0.fields.0.label', 'Enter your API key'],
     ['actions.0.fields.1.name', 'title'],
     ['actions.0.fields.1.required', 'false'],
