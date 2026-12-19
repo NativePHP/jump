@@ -48,9 +48,8 @@ class JumpBridgeRelay: NSObject, ObservableObject {
 
         // Stop forwarding / streaming and drop the WS.
         JumpWebViewSession.shared.stop()
-        if elementLive {
-            JumpElementRuntime.shared.endSession() // clears currentTree + isActive
-        }
+        // Suppress any queued frame even if the first publish has yet to land.
+        JumpElementRuntime.shared.endSession()
         disconnect()
 
         DispatchQueue.main.async {
@@ -60,14 +59,12 @@ class JumpBridgeRelay: NSObject, ObservableObject {
                 // flipping isActive shows it immediately and interactive.
                 NativeUIBridge.shared.isActive = true
             }
-            // Wake the LOCAL Jump home runloop parked in wait_event. For a
-            // native-ui exit this is what repaints home (endSession cleared
-            // currentTree; the re-render's publish restores it — the
-            // "3-finger swipe → white screen" fix). For BOTH exit kinds the
-            // __jumpResume listener also resyncs the server list and
-            // re-pushes Jump's theme (the remote app's Theme.Set clobbered
-            // the native theme store). Mirrors Android.
+            // Restore discovery and Jump's theme after either kind of session.
             NativeElementBridge.sendNativeEvent(eventName: "__jumpResume", payloadJson: "{}")
+            if elementLive {
+                // Refresh the restored launcher even when its fingerprint is unchanged.
+                NativeElementBridge.nativeElementWriteEvent(Int32(EventType.fullFrame), 0, 0, nil, 0)
+            }
         }
     }
     deinit { disconnect() }
@@ -128,8 +125,9 @@ class JumpBridgeRelay: NSObject, ObservableObject {
             openWebSocket()
             return
         }
+        guard let owner = session else { return }
         let task = URLSession.shared.dataTask(with: infoUrl) { [weak self] data, _, _ in
-            guard let self = self else { return }
+            guard let self = self, owner === self.session else { return }
             var wsPort = self.port
             // v4 servers ALWAYS declare `ui` in /jump/info; a server that
             // omits it predates the field — i.e. a v3-era server, whose apps
@@ -155,6 +153,7 @@ class JumpBridgeRelay: NSObject, ObservableObject {
                 // already active when the WS opens (didOpenWithProtocol reads it).
                 JumpWebViewSession.shared.start(host: self.host, port: self.port)
                 DispatchQueue.main.async {
+                    guard owner === self.session, JumpWebViewSession.shared.isActive else { return }
                     NativeUIBridge.shared.isActive = false
                     // Native-direct boots never constructed the WKWebView, so
                     // the redirect below would fire into the void (no
@@ -426,6 +425,7 @@ class JumpBridgeRelay: NSObject, ObservableObject {
 
 extension JumpBridgeRelay: URLSessionWebSocketDelegate {
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        guard session === self.session, webSocketTask === self.webSocketTask else { return }
         DebugLogger.shared.log("🔌 WS connected ws://\(host):\(wsPort.isEmpty ? port : wsPort) webviewSession=\(JumpWebViewSession.shared.isActive)")
         logger.info("WebSocket connected")
         reconnectAttempt = 0
@@ -440,6 +440,7 @@ extension JumpBridgeRelay: URLSessionWebSocketDelegate {
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        guard session === self.session, webSocketTask === self.webSocketTask else { return }
         let reasonStr = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         DebugLogger.shared.log("🔌 WS closed code=\(closeCode.rawValue) reason=\(reasonStr) webviewSession=\(JumpWebViewSession.shared.isActive)")
         logger.info("WebSocket disconnected (code: \(closeCode.rawValue))")

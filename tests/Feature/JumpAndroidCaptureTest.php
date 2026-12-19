@@ -75,3 +75,14 @@ it('drops legacy alarm permissions from existing Android shells and preserves pr
         File::deleteDirectory($temp);
     }
 });
+
+it('requests a full local frame after leaving remote native UI even when Home has not changed', function () {
+    $source = File::get(base_path('plugins/nativephp/jump-client/resources/android/JumpBridgeRelay.kt'));
+    $exit = str($source)->between('fun exitToJump() {', 'private fun fetchWsPortAndConnect()')->toString();
+    $resume = 'NativeElementBridge.sendNativeEvent("__jumpResume", "{}")';
+    $refresh = 'NativeElementBridge.nativeElementWriteEvent(EventType.FULL_FRAME, 0, 0, null)';
+    expect($exit)->toContain('JumpElementRuntime.endSession()', $resume, $refresh)
+        ->and(substr_count($exit, $refresh))->toBe(1)
+        ->and(strpos($exit, 'JumpElementRuntime.endSession()'))->toBeLessThan(strpos($exit, $resume))
+        ->and(strstr($exit, $resume))->toMatch('/if \(elementLive\) \{[^}]+EventType\.FULL_FRAME/');
+});
