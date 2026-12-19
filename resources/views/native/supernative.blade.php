@@ -11,7 +11,7 @@
             </pressable>
         </column>
     @else
-        @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame, $canGoBack))
+        @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame, $canGoBack, $previewValues ?? []))
     @endif
     @if ($data && ($toolsOpen || $readError || $needsAuth))
         @include('native.supernative-tools')

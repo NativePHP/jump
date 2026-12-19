@@ -7,6 +7,7 @@ namespace App\NativeComponents;
 use App\NativeComponents\Concerns\HandlesSuperNativeAuth;
 use App\NativeComponents\Concerns\HandlesSuperNativePhoto;
 use App\Support\JumpCode;
+use App\Support\SuperNativeControls;
 use App\Support\SuperNativeLive;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\ConnectionException;
@@ -44,6 +45,8 @@ final class SuperNativePreview extends NativeComponent
     private ?string $etag = null;
 
     private ?array $snapshot = null;
+
+    private array $previewValues = [];
 
     private string $current = '';
 
@@ -352,6 +355,9 @@ final class SuperNativePreview extends NativeComponent
             $this->snapshot = $data;
             $etag = $response->header('ETag');
             $this->etag = is_string($etag) && preg_match('/^"[a-f0-9]{64}"$/D', $etag) ? $etag : null;
+            if ($previousTag !== $this->etag) {
+                $this->previewValues = [];
+            }
             $this->missed = 0;
             $this->message = null;
             $moved = $this->followSimulator($response);
@@ -558,6 +564,31 @@ final class SuperNativePreview extends NativeComponent
         $this->writeError = null;
     }
 
+    public function pressPreview(string $revision, int $id): void
+    {
+        $this->updatePreviewControl($revision, $id, null, true);
+    }
+
+    public function changePreview(string $revision, int $id, mixed $value): void
+    {
+        $this->updatePreviewControl($revision, $id, $value, false);
+    }
+
+    private function updatePreviewControl(string $revision, int $id, mixed $value, bool $tap): void
+    {
+        if (! $this->snapshot || $this->expires <= time() || $this->needsAuth() || $this->updating ||
+            $this->liveOpen || $this->readError || $this->commentTarget || ! ($page = $this->currentScreen())) {
+            return;
+        }
+        $controls = new SuperNativeControls($page, $this->previewValues);
+        if (($values = $controls->update($revision, $id, $value, $tap)) !== null) {
+            $this->previewValues[$revision] = $values;
+            if (count($this->previewValues) > 30) {
+                array_shift($this->previewValues);
+            }
+        }
+    }
+
     public function openAction(int $id): void
     {
         if (! $this->liveSession() || $this->commentTarget || $this->editing || $this->logoutTarget || ! isset($this->frame->actions[$id])) {
@@ -573,6 +604,7 @@ final class SuperNativePreview extends NativeComponent
             'path' => $this->current, 'name' => $this->frame->screen['name'],
             'account' => $this->frame->account, 'action' => $this->frame->actions[$id],
         ];
+        $this->inputs = (new SuperNativeControls($this->frame->screen, $this->previewValues))->draft($this->editing['action']['fields']);
         if ($this->editing['action']['method'] !== 'PHOTO' && ! $this->editing['action']['fields']) {
             $this->reviewAction();
         }
@@ -844,6 +876,7 @@ final class SuperNativePreview extends NativeComponent
 
     private function clearAccountContent(): void
     {
+        $this->previewValues = [];
         $this->toolsOpen = false;
         $this->notifiedEdit = null;
         $this->pendingEdits = [];
@@ -940,7 +973,7 @@ final class SuperNativePreview extends NativeComponent
             'toolsOpen' => $this->toolsOpen,
             ...$this->authView(),
             'photoPath' => $this->photoPath, 'photoBusy' => $this->photoBusy(),
-            'data' => $this->snapshot, 'path' => $this->current,
+            'data' => $this->snapshot, 'path' => $this->current, 'previewValues' => $this->previewValues,
             'updating' => $this->updating, 'screenName' => $this->screenName(), 'sendingComment' => $this->sendingComment,
             'message' => $this->message, 'canGoBack' => (bool) $this->history,
             'commentTarget' => $this->commentTarget, 'hasScreenshot' => $this->screenshot !== null,

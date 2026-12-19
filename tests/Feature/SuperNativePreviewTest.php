@@ -1094,3 +1094,77 @@ it('extends only decorative layers behind a chat without moving the scroller, co
         ->and($composer['props']['ref'] ?? null)->toBeNull();
     $preview->tap('Open profile')->assertSee('Morning swim');
 })->with(['ios', 'android']);
+
+it('switches the timer highlight locally and preserves both lines across navigation and polling', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    foreach ([15, 30, 45, 60] as $id) {
+        $snapshot['screens'][0]['nodes'][] = [
+            'type' => 'column',
+            'attrs' => ['class' => 'flex-1 h-14 border '.($id === 30 ? 'bg-[#AA5522]' : 'bg-[#333333]')],
+            'control' => ['kind' => 'choice', 'id' => $id, 'group' => str_repeat('a', 16), 'selected' => $id === 30],
+            'children' => [
+                ['type' => 'text', 'attrs' => ['text' => $id === 60 ? 'End' : (string) $id]],
+                ['type' => 'text', 'attrs' => ['text' => $id === 60 ? 'of story' : 'min']],
+            ],
+        ];
+    }
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    $match = static fn (int $id, string $color) => fn (array $node) => ($node['props']['ref'] ?? '') === 'preview-'.$id
+        && str_contains(json_encode($node), $color);
+    $preview->assertElement('pressable', $match(30, '#AA5522'))
+        ->tap('preview-45')->assertElement('pressable', $match(45, '#AA5522'))
+        ->assertElement('pressable', $match(30, '#333333'))
+        ->tap('View event')->tap('Return to list')->firePoll('refreshPreview')
+        ->assertElement('pressable', $match(45, '#AA5522'))
+        ->tap('preview-60')->assertSee('of story')->assertElement('pressable', $match(60, '#AA5522'))
+        ->call('pressPreview', str_repeat('0', 16), 30)->assertElement('pressable', $match(60, '#AA5522'));
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+})->with(['ios', 'android']);
+
+it('lets the phone edit fields and local state without accepting remote callbacks', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $controls = [
+        1 => ['kind' => 'input', 'limit' => 10],
+        2 => ['kind' => 'checkbox', 'initial' => false],
+        3 => ['kind' => 'toggle', 'initial' => true],
+        4 => ['kind' => 'slider', 'min' => 0, 'max' => 100, 'initial' => 30, 'step' => 1],
+        5 => ['kind' => 'select', 'initial' => 'Mint', 'options' => ['Mint', 'Coffee']],
+        6 => ['kind' => 'change', 'op' => 'adjust', 'operand' => 1, 'initial' => 4],
+        7 => ['kind' => 'read', 'initial' => 4, 'group' => str_repeat('6', 16), 'calc' => 'multiply:2'],
+    ];
+    foreach ($controls as $id => $control) {
+        $snapshot['screens'][0]['nodes'][] = [
+            'type' => 'text', 'attrs' => ['text' => 'Field '.$id, '_change' => 'sendAction'],
+            'control' => $control + ['id' => $id, 'group' => str_repeat((string) $id, 16)],
+        ];
+    }
+    $p = liveJumpPreview(null, frames: Http::response($snapshot), platform: 'ios');
+    $p->input('preview-1', 'Hello world!')->assertElement('bare_text_input', fn ($n) => $n['props']['value'] === 'Hello worl')
+        ->check('preview-2')->assertElement('checkbox', fn ($n) => $n['props']['value'])
+        ->toggle('preview-3', false)->assertElement('toggle', fn ($n) => ! $n['props']['value'])
+        ->slide('preview-4', 75)->assertElement('slider', fn ($n) => $n['props']['value'] == 75 && $n['layout']['height'] == 44)
+        ->select('preview-5', 'Coffee')->assertElement('select', fn ($n) => $n['props']['value'] === 'Coffee')
+        ->assertSee('8')->tap('preview-6')->assertSee('10');
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+});
+
+it('takes local input into the live review without sending a write', function () {
+    $frame = liveJumpScreen('Morning');
+    $frame['screen']['nodes'][] = ['type' => 'text', 'attrs' => ['text' => 'Event name'],
+        'control' => ['id' => 8, 'kind' => 'input', 'limit' => 80, 'group' => substr(hash('sha256', 'form.title'), 0, 16)]];
+    $p = liveJumpPreview(Http::response($frame));
+    $p->input('preview-8', 'Evening swim')->tap('Update event')->assertElement('bare_text_input', fn ($n) => ($n['props']['ref'] ?? '') === 'live-field-0' && $n['props']['value'] === 'Evening swim');
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+});
+
+it('uses all dark gradient stops while preserving light colors, alpha and direction', function () {
+    $snapshot = jumpPreviewSnapshot();
+    foreach (['bg-gradient-to-t from-#FFFFFF dark:from-#0D1322 via-#FFFFFF80 dark:via-#0D132280 to-transparent',
+        'bg-gradient-to-r from-#9EBFE426 to-#F4F6F8 dark:to-#182238'] as $class) {
+        $snapshot['screens'][0]['nodes'][] = ['type' => 'column', 'attrs' => compact('class')];
+    }
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: 'ios')
+        ->assertElement('column', fn ($n) => ($n['props']['dark_gradient_stops'] ?? null) === '#0D1322,#800D1322,#00000000'
+            && $n['props']['gradient_stops'] === '#FFFFFF,#80FFFFFF,#00000000' && $n['props']['gradient_dy'] == -1)
+        ->assertElement('column', fn ($n) => ($n['props']['dark_gradient_stops'] ?? null) === '#269EBFE4,#182238' && $n['props']['gradient_dx'] == 1);
+});
