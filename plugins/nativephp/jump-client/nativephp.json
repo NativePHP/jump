@@ -9,6 +9,7 @@
         },
         {
             "name": "JumpClient.CapturePreview",
+            "android": "com.nativephp.jumpclient.JumpClientFunctions.CapturePreview",
             "ios": "JumpClientFunctions.CapturePreview",
             "description": "Capture the local SuperNative preview after a user presses its feedback button"
         }

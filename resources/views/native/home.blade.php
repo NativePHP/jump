@@ -1,152 +1,79 @@
-{{--
-    Root is a single full-height column: the scroll-view flexes to fill it and
-    the How-it-works <bottom-sheet> sits alongside as an overlay (it takes no
-    layout space when hidden). Making the scroll-view a sibling of the sheet
-    without this wrapper collapses its height and cuts off the bottom.
---}}
-<column class="w-full h-full ">
-    <scroll-view class="w-full flex-1 bg-theme-background">
-        <column class="w-full px-5 pb-32 safe-area">
-
-            {{-- Discovered-servers pill is now app-wide (JumpTabsLayout::floatingOverlay). --}}
-
-            {{-- Hero --}}
-            <column class="w-full items-center pt-6 select-text">
-                {{-- JUMP wordmark: solid red letters with a light tracing each outline,
-                     over a soft aurora / streaks / embers backdrop (all Skia, see JumpSkia::hero). --}}
-                <skia-canvas :scene="App\Support\JumpSkia::hero()" fit="contain" animated
-                             canvas-id="jump-hero" a11y-label="Jump" class="w-full h-[170]"/>
-
-                {{-- ground line the letters leap from --}}
-                <column class="w-[230] h-[4] rounded-full bg-theme-outline opacity-[0.5] mt-2"/>
-
-                {{-- Tagline --}}
-                <row class="w-full items-end justify-center gap-2 pt-4">
-                    <text font="accent"
-                          class="text-xl leading-none italic font-bold text-slate-800 dark:text-slate-200">Instant
-                    </text>
-                    <text font="accent" class="text-xl leading-none text-red-600">Laravel</text>
-                    <text font="accent"
-                          class="text-xl leading-none italic font-bold text-slate-800 dark:text-slate-200">Runtime.
-                    </text>
+<column ref="jump-launcher" class="w-full h-full bg-[#090909]">
+    <scroll-view class="w-full flex-1">
+        <column class="w-full safe-area items-center pb-8">
+            <row class="w-full px-5 pt-3 items-center justify-between">
+                <row class="items-center gap-2">
+                    <skia-canvas :scene="App\Support\JumpSkia::mark()" fit="contain"
+                                 canvas-id="supernative-mark" class="w-[32] h-[32]"/>
+                    <text class="text-xl tracking-tight font-semibold text-[#FCFBF8]">SuperNative</text>
                 </row>
-
-                <text class="w-full text-base text-theme-on-surface-variant pt-3 leading-relaxed text-center">
-                    Jump turns your phone into a live Laravel machine. Scan a Jump QR code and your
-                    project runs right here — natively.
-                </text>
-
-                <row class="w-full gap-3 pt-6">
-                    <pressable @press="scan" class="flex-1">
-                        <row class="w-full items-center justify-center gap-2 px-3 py-4 bg-theme-primary rounded-2xl">
-                            <native:icon :ios="App\Icons\Ios::QrcodeViewfinder"
-                                         :android="App\Icons\Android::QrCodeScanner" :size="18" color="#FFFFFF"/>
-                            <text font="accent" class="text-base font-bold text-theme-on-primary">Scan</text>
-                        </row>
-                    </pressable>
-                    <pressable @press="openHow" class="flex-1">
-                        <row class="w-full items-center justify-center gap-2 px-3 py-4 bg-theme-surface-variant rounded-2xl border border-theme-outline">
-                            <native:icon :ios="App\Icons\Ios::InfoCircle" :android="App\Icons\Android::Info" :size="18"
-                                         class="text-theme-on-surface"/>
-                            <text font="accent" class="text-base font-semibold text-theme-on-surface">How it works</text>
-                        </row>
-                    </pressable>
-                </row>
-            </column>
-
-            {{-- Playground card --}}
-            <pressable @press="playground" class="w-full pt-8 ">
-                <row class="w-full items-start gap-3 p-5 bg-theme-surface rounded-3xl border border-theme-outline">
-                    <column class="w-[44] h-[44] rounded-xl bg-theme-surface-variant items-center justify-center">
-                        <native:icon :ios="App\Icons\Ios::Sparkles" :android="App\Icons\Android::AutoAwesome" :size="22"
-                                     class="text-red-600"/>
-                    </column>
-                    <column class="flex-1 gap-1">
-                        <text font="accent" class="text-lg font-bold text-theme-on-surface">NativePHP Playground</text>
-                        <text class="text-sm text-theme-on-surface-variant">A bundled Laravel app that demonstrates ten
-                            native APIs — camera, location, notifications, biometrics, and more.
-                        </text>
-                    </column>
-                    <native:icon :ios="App\Icons\Ios::ArrowRight" :android="App\Icons\Android::ArrowForward" :size="14"
-                                 class="text-red-500"/>
-                </row>
-            </pressable>
-
-            {{-- Quick access --}}
-            <row class="w-full gap-3 pt-6">
-                <pressable @press="goDocs" class="flex-1">
-                    <column
-                        class="w-full h-[190] p-5 bg-theme-surface rounded-3xl border border-theme-outline justify-between">
-                        <column class="gap-2">
-                            <text font="accent" class="text-lg font-bold text-theme-on-surface">Official Docs</text>
-                            <text class="text-sm text-theme-on-surface-variant">Learn the Jump runtime and NativePHP
-                                APIs.
-                            </text>
-                        </column>
-                        <row class="w-full items-center justify-between px-4 py-2 bg-theme-surface-variant rounded-xl">
-                            <text class="text-sm font-bold text-theme-on-surface">Browse</text>
-                            <spacer/>
-                            <native:icon :size="20" :android="\App\Icons\Android::Book" :ios="\App\Icons\Ios::Book"
-                                         class="text-theme-primary"/>
-                        </row>
-                    </column>
-                </pressable>
-                <pressable @press="goVideos" class="flex-1">
-                    <column
-                        class="w-full h-[190] p-5 bg-theme-surface rounded-3xl border border-theme-outline justify-between">
-                        <column class="gap-2">
-                            <text font="accent" class="text-lg font-bold text-theme-on-surface">Video Guides</text>
-                            <text class="text-sm text-theme-on-surface-variant">Tutorials for building with Laravel on
-                                mobile.
-                            </text>
-                        </column>
-                        <row class="w-full items-center justify-between px-4 py-2 bg-theme-primary rounded-xl">
-                            <text class="text-sm font-bold text-theme-on-primary">Watch</text>
-                            <spacer/>
-                            <native:icon :size="20" :android="\App\Icons\Android::PlayCircleFill"
-                                         :ios="\App\Icons\Ios::PlayCircleFill" class="text-white"/>
-                        </row>
-                    </column>
+                <pressable @press="openHow">
+                    <row class="h-[44] items-center px-2 gap-2">
+                        <native:icon :ios="App\Icons\Ios::QuestionmarkCircle" :android="App\Icons\Android::HelpOutline" :size="18" color="#D9D5CF"/>
+                        <text class="text-sm font-medium text-[#D9D5CF]">How it works</text>
+                    </row>
                 </pressable>
             </row>
 
+            <skia-canvas :scene="App\Support\JumpSkia::hero()" fit="contain" animated
+                         canvas-id="jump-hero" a11y-label="Jump" class="w-full h-[352]"/>
+
+            <column class="w-full max-w-[460] items-center px-6">
+                <row class="w-full items-center justify-center gap-2">
+                    <text class="text-4xl tracking-tight font-medium text-[#FCFBF8]">Your app,</text>
+                    <text font="editorial" class="text-[42] text-[#FCFBF8]">live.</text>
+                </row>
+                <text class="w-full text-base text-center text-[#B9B5AE] leading-relaxed pt-3">In SuperNative, choose Preview in Jump and scan the code to open your app here.</text>
+
+                @if ($invalidCode)
+                    <text class="w-full text-sm text-center text-[#FFAB79] pt-4">That code didn’t work. Show a new QR code in SuperNative and scan again.</text>
+                @endif
+
+                <pressable @press="scan" class="w-full pt-7">
+                    <row class="w-full items-center justify-center gap-3 py-4 bg-[#FF752F] rounded-full">
+                        <native:icon :ios="App\Icons\Ios::QrcodeViewfinder" :android="App\Icons\Android::QrCodeScanner" :size="23" color="#100B08"/>
+                        <text class="text-lg font-semibold text-[#100B08]">Scan QR code</text>
+                    </row>
+                </pressable>
+                <pressable @press="toggleServers" class="w-full mt-3">
+                    <row class="w-full items-center justify-center gap-2 px-3 py-4 rounded-full border border-[#363330]">
+                        <skia-canvas :scene="App\Support\JumpSkia::radar()" fit="contain" animated
+                                     canvas-id="radar" class="w-[22] h-[22]"/>
+                        <text class="text-base font-medium text-[#FCFBF8]">{{ count($servers) === 0 ? 'Nearby servers' : (count($servers) === 1 ? '1 server nearby' : count($servers).' servers nearby') }}</text>
+                    </row>
+                </pressable>
+            </column>
         </column>
     </scroll-view>
 
-    {{-- ─────────── How Jump Works — dismissable modal ─────────── --}}
     <bottom-sheet :visible="$showHow" @dismiss="closeHow" detents="large">
-        <scroll-view class="w-full h-full bg-theme-background">
-            <column class="w-full px-6 pb-16 pt-4 gap-6">
+        <scroll-view class="w-full h-full bg-theme-surface">
+            <column class="w-full px-6 pt-5 pb-10 gap-6">
                 <row class="w-full items-center justify-between">
-                    <text font="accent" class="text-3xl text-theme-primary">How Jump Works</text>
-                    <pressable @press="closeHow">
-                        <native:icon :ios="App\Icons\Ios::XmarkCircleFill" :android="App\Icons\Android::Cancel"
-                                     :size="28"
-                                     color="#475569" dark-color="#94A3B8"/>
+                    <text class="text-2xl font-semibold text-theme-on-surface">How it works</text>
+                    <pressable @press="closeHow" class="p-3" a11y-label="Close">
+                        <native:icon :ios="App\Icons\Ios::Xmark" :android="App\Icons\Android::Close" :size="20" :color="theme('on-surface-variant')"/>
                     </pressable>
                 </row>
-                <text class="text-base text-theme-on-surface-variant">A mobile programming environment for Laravel and
-                    PHP.
-                </text>
-
                 @foreach ([
-                    ['n' => '1', 'ios' => App\Icons\Ios::Terminal, 'android' => App\Icons\Android::Terminal, 'title' => 'Start the Jump CLI', 'body' => 'In a Laravel application, run composer require nativephp/mobile nativephp/mobile-ui, then php artisan native:jump to prepare it for the mobile runtime.'],
-                    ['n' => '2', 'ios' => App\Icons\Ios::QrcodeViewfinder, 'android' => App\Icons\Android::QrCodeScanner, 'title' => 'Scan the QR Code', 'body' => 'A QR code will appear in your terminal. Tap "Scan" in this app and point your camera at it.'],
-                    ['n' => '3', 'ios' => App\Icons\Ios::BoltHorizontalFill, 'android' => App\Icons\Android::Bolt, 'title' => 'Instant Connection', 'body' => 'Your phone connects over your local network and runs the project in the Jump runtime.'],
-                    ['n' => '4', 'ios' => App\Icons\Ios::HandTapFill, 'android' => App\Icons\Android::TouchApp, 'title' => 'Explore Native APIs', 'body' => "Access the camera, local notifications, biometrics, geolocation, and more through NativePHP's Laravel APIs — they execute right on your phone."],
-                    ['n' => '5', 'ios' => App\Icons\Ios::ArrowTriangle2Circlepath, 'android' => App\Icons\Android::Sync, 'title' => 'Live Reload', 'body' => 'Save a file and the runtime reloads automatically. Shake to exit and return here when you\'re done.'],
-                ] as $step)
+                    ['Open your project', 'Go to app.supernative.app on your computer. In the canvas, choose Preview in Jump.'],
+                    ['Connect this phone', 'Show the QR code on your computer, then tap Scan QR code in Jump. Each code works once.'],
+                    ['Preview and give feedback', 'Watch your edits appear here. Shake your phone to show the controls, send a comment or leave the preview.'],
+                ] as $index => [$title, $body])
                     <row class="w-full items-start gap-4">
-                        <column class="w-[44] h-[44] rounded-full bg-theme-primary items-center justify-center">
-                            <native:icon :ios="$step['ios']" :android="$step['android']" :size="20" color="#FFFFFF"/>
-                        </column>
+                        <text class="font-mono text-sm text-[#BC5019] dark:text-[#FF985B] pt-1">0{{ $index + 1 }}</text>
                         <column class="flex-1 gap-1">
-                            <text font="accent" class="text-lg text-theme-primary">{{ $step['title'] }}</text>
-                            <text class="text-sm text-theme-on-surface-variant">{{ $step['body'] }}</text>
+                            <text class="font-semibold text-lg text-theme-on-surface">{{ $title }}</text>
+                            <text class="text-base leading-relaxed text-theme-on-surface-variant">{{ $body }}</text>
                         </column>
                     </row>
                 @endforeach
+                <column class="w-full gap-2 p-4 rounded-2xl bg-theme-surface-variant">
+                    <text class="text-base font-semibold text-theme-on-surface">Working locally?</text>
+                    <text class="text-base leading-relaxed text-theme-on-surface-variant">Run php artisan native:jump on your computer. On the same Wi-Fi, scan the terminal QR code or tap Nearby servers. No SuperNative account needed.</text>
+                </column>
             </column>
         </scroll-view>
     </bottom-sheet>
+    @include('native.home.connection-sheets')
 </column>

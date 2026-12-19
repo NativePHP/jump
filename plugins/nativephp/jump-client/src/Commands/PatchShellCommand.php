@@ -22,6 +22,7 @@ use Native\Mobile\Plugins\Commands\NativePluginHookCommand;
 class PatchShellCommand extends NativePluginHookCommand
 {
     use PatchesAndroidFonts;
+    use PatchesAndroidHome;
     use PatchesIosBackdrops;
     use PatchesIosFonts;
     use PatchesIosSymbols;
@@ -50,6 +51,7 @@ class PatchShellCommand extends NativePluginHookCommand
 
         if ($this->isAndroid()) {
             $this->patchAndroidFonts();
+            $this->patchAndroidHome();
             $this->allowAndroidCleartext();
 
             return $this->patchAndroid();
@@ -272,6 +274,49 @@ class PatchShellCommand extends NativePluginHookCommand
 
     private function patchAndroid(): int
     {
+        // Jump previews local notifications, but is not an alarm clock or calendar.
+        // Keep boot rescheduling and notification delivery without requesting
+        // exact-alarm access, including when rebuilding an existing shell.
+        $manifest = $this->buildPath().'/app/src/main/AndroidManifest.xml';
+        if (is_file($manifest)) {
+            $xml = file_get_contents($manifest);
+            $updated = preg_replace('/[ \t]*<uses-permission\s+android:name="android\.permission\.(?:SCHEDULE|USE)_EXACT_ALARM"\s*\/>/', '', $xml);
+            if ($updated !== null && $updated !== $xml) {
+                file_put_contents($manifest, $updated);
+            }
+        }
+
+        $notifications = $this->buildPath().'/app/src/nativephp/kotlin/com/nativephp/localnotifications/LocalNotificationFunctions.kt';
+        if (is_file($notifications)) {
+            $source = file_get_contents($notifications);
+            // Both the first alarm and its recurrence take this scheduling path.
+            // On Android 12+ fall back to inexact delivery unless allowed.
+            $safe = preg_replace(
+                '/^([ \t]*)if \(Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.M\) \{\R\1    alarmManager\.setExactAndAllowWhileIdle\(/m',
+                <<<'KT'
+                $1if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                $1    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+                $1} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                $1    alarmManager.setExactAndAllowWhileIdle(
+                KT,
+                $source,
+            );
+            if ($safe !== null && $safe !== $source) {
+                file_put_contents($notifications, $safe);
+            }
+        }
+
+        // The scanner receives one-time SuperNative tickets. Keep the scan and
+        // the JSON event payload out of Android logs, as on iOS.
+        $scanner = $this->buildPath().'/app/src/nativephp/kotlin/com/nativephp/scanner/ScannerActivity.kt';
+        if (is_file($scanner)) {
+            $source = file_get_contents($scanner);
+            $safe = preg_replace('/^[ \t]*Log\.d\([^\n]*\$\{?(?:data|payload)\b[^\n]*\n/m', '', $source);
+            if ($safe !== null && $safe !== $source) {
+                file_put_contents($scanner, $safe);
+            }
+        }
+
         $file = $this->buildPath().'/app/src/main/java/com/nativephp/mobile/ui/nativerender/NativeElementBridge.kt';
         if (! is_file($file)) {
             $this->warn("jump-client: Android NativeElementBridge not found at {$file} — skipping fork.");
@@ -280,6 +325,17 @@ class PatchShellCommand extends NativePluginHookCommand
         }
 
         $src = file_get_contents($file);
+
+        // Patch previously installed shells too, before returning for an existing fork.
+        $record = 'com.nativephp.jumpclient.JumpClientFunctions.CapturePreview.recordPress(callbackId, nodeId)';
+        if (! str_contains($src, $record)) {
+            $patched = preg_replace('/(fun sendPressEvent\(callbackId: Int, nodeId: Int[^\n]*\{)/', "$1\n            ".$record, $src, 1, $count);
+            if ($patched === null || $count !== 1) {
+                throw new \RuntimeException('jump-client: check the Android press event signature before enabling preview capture.');
+            }
+            $src = $patched;
+            file_put_contents($file, $src);
+        }
 
         // A shell patched before the runtime moved out of the discovery plugin
         // imports it from the old package, which no longer exists.

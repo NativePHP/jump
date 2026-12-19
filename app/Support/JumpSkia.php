@@ -7,111 +7,63 @@ use Native\Mobile\Skia\Node;
 use Native\Mobile\Skia\Paint;
 use Native\Mobile\Skia\Scene;
 
-/**
- * Small, reusable Skia scenes for Jump's UI accents. Each runs on the native
- * animation clock (no per-frame PHP), is transparent so it sits on any theme,
- * and uses Jump red/amber at low weight. Render with
- * `<skia-canvas :scene="App\Support\JumpSkia::loader()" animated .../>`.
- */
+/** Native-clock scenes for Jump. The home screen is fully local, including its type and artwork. */
 class JumpSkia
 {
-    /**
-     * The home hero: an aurora, speed streaks and embers
-     * behind the JUMP wordmark — solid brand-red letters with a light that
-     * traces each outline in turn (J → U → M → P), then rests. Replaces the
-     * plain text wordmark. Transparent, so it sits on light and dark themes.
-     */
-    public static function hero(): Scene
+    /** The SuperNative crescent and solar flare from the web wordmark. */
+    public static function mark(): Scene
     {
-        $w = JumpWordmark::WIDTH;
-        $h = 200.0;
-
-        $aurora = <<<'SKSL'
-        uniform float2 res;
-        uniform float time;
-        half4 main(float2 p) {
-            float2 uv = p / res;
-            float t = time * 0.5;
-            float w1 = sin(uv.x * 5.0 + t + sin(uv.y * 3.0 + t * 0.7));
-            float w2 = sin(uv.x * 3.0 - t * 0.8 + uv.y * 4.0);
-            float w3 = sin((uv.x + uv.y) * 6.0 + t * 1.3);
-            float v = (w1 + w2 + w3) / 3.0 * 0.5 + 0.5;
-            half3 red = half3(0.88, 0.16, 0.16);
-            half3 amber = half3(1.0, 0.58, 0.2);
-            half3 violet = half3(0.52, 0.28, 0.95);
-            half3 c = mix(red, amber, half(v));
-            c = mix(c, violet, half(smoothstep(0.35, 1.0, w2 * 0.5 + 0.5)) * 0.55);
-            float edge = smoothstep(0.0, 0.25, uv.x) * smoothstep(1.0, 0.75, uv.x)
-                       * smoothstep(0.0, 0.3, uv.y) * smoothstep(1.0, 0.7, uv.y);
-            float a = edge * (0.07 + 0.13 * v);
-            return half4(c * half(a), half(a));
-        }
-        SKSL;
-
-        $scene = Scene::make($w, $h)->add(
-            Node::rect(0, 0, $w, $h, Paint::fill()->runtimeShader($aurora, ['res' => [$w, $h]], timeUniform: 'time')),
+        return Scene::make(32, 32)->add(
+            Node::circle(16, 16, 13, Paint::fill()->linearGradient(5, 28, 28, 4,
+                ['#FF4F0000', '#FF4F0080', '#FF6A12', '#FFA64A', '#FFE3BD'], [0, 0.36, 0.68, 0.88, 1])),
+            Node::circle(14.1, 17.9, 12.1, Paint::fill('#090909')),
+            Node::circle(24.2, 7.8, 6, Paint::fill()->radialGradient(24.2, 7.8, 6,
+                ['#FFF8EF', '#FFC884', '#FF6A1266', '#FF4F0000'], [0, 0.26, 0.6, 1])),
         );
-
-        // A few speed streaks and embers for depth.
-        foreach ([[44, 100, 2.2, 6.2], [150, 120, 2.4, 7.4], [182, 80, 2.0, 6.8]] as [$y, $len, $thick, $secs]) {
-            $scene->add(
-                Node::rect(0, 0, $len, $thick, Paint::fill()->linearGradient(0, 0, $len, 0, ['#DC262600', '#DC2626D0', '#FFB86BFF']), radius: $thick / 2)
-                    ->transform(-$len, $y)
-                    ->animate('translateX', Animation::between(-$len, $w + $len, $secs, 'easeIn', 'loop'))
-                    ->animate('opacity', Animation::between(0.15, 0.5, $secs / 2, 'easeInOut', 'mirror')),
-            );
-        }
-        for ($i = 0; $i < 6; $i++) {
-            $x = 36 + (($i * 113) % 360);
-            $y = 140 + (($i * 31) % 50);
-            $secs = 3.6 + ($i % 4) * 0.8;
-            $scene->add(
-                Node::circle(0, 0, 1.6 + ($i % 3) * 0.7, Paint::fill($i % 2 ? '#FFB86B' : '#DC2626'))
-                    ->transform($x, $y)
-                    ->animate('translateY', Animation::between($y, $y - 56, $secs, 'easeOut', 'loop'))
-                    ->animate('opacity', Animation::between(0.55, 0.0, $secs, 'linear', 'loop')),
-            );
-        }
-
-        return $scene->add(self::wordmark(0, ($h - JumpWordmark::HEIGHT) / 2));
     }
 
-    /**
-     * JUMP as outlined letters: solid red body (slightly fattened with a round
-     * stroke so thin Audiowide reads chunky) plus a light that traces each
-     * outline. One coordinated run per cycle — each letter's light grows out of
-     * a point, travels the outline and shrinks into the end, so nothing pops at
-     * the loop seam — with the letters starting in turn, then a rest.
-     */
-    private static function wordmark(float $x, float $y): Node
+    public static function hero(): Scene
     {
-        $cycle = 8.0;   // seconds per full loop (run + rest)
-        $travel = 3.2;  // seconds for the light to go once around a letter
-        $lag = 0.6;     // tail trails the head, so the lit segment breathes
-        $stagger = 0.65; // delay between letters
+        // The photographed rim is centred at (49.5%, 37.1%) of the square image.
+        // Keep the horizon still. Only the glint and a few floating embers move.
+        $scene = Scene::make(390, 346)
+            ->asset('eclipse', file_get_contents(resource_path('images/supernative-eclipse.webp')))
+            ->asset('serif', file_get_contents(resource_path('fonts/InstrumentSerif-Italic.ttf')), 'font')
+            ->add(
+                Node::image('eclipse', 0, 0, 390, 390),
+                Node::rect(0, 0, 390, 346, Paint::fill()->linearGradient(0, 0, 0, 346,
+                    ['#090909', '#09090900', '#09090900', '#090909'], [0, 0.13, 0.79, 1])),
+                Node::rect(0, 0, 390, 346, Paint::fill()->linearGradient(0, 0, 390, 0,
+                    ['#090909', '#09090900', '#09090900', '#090909'], [0, 0.1, 0.9, 1])),
+                Node::text('Jump', 134, 161, 66, Paint::fill('#FCFBF8'), 'serif'),
+                Node::circle(0, 0, 48, Paint::fill()->radialGradient(0, 0, 48, ['#FFF9DE', '#FF9C4277', '#FF590000']))
+                    ->transform(257.8, 80.7, scaleY: 0.08)
+                    ->animate('opacity', Animation::between(0.18, 0.95, 3.75, 'easeInOut', 'mirror'))
+                    ->animate('scaleX', Animation::between(0.55, 1.2, 3.75, 'easeInOut', 'mirror')),
+            );
 
-        $hold = fn (float $value, float $secs) => Animation::between($value, $value, max($secs, 0.001), 'linear', 'once');
-        $run = fn () => Animation::between(0, 1, $travel, 'easeInOut', 'once');
-
-        $nodes = [];
-        $traces = [];
-        $i = 0;
-        foreach (JumpWordmark::PATHS as $d) {
-            $delay = $i++ * $stagger;
-            $head = Animation::sequence($hold(0, $delay), $run(), $hold(1, $cycle - $delay - $travel))->repeat('loop');
-            $tail = Animation::sequence($hold(0, $delay + $lag), $run(), $hold(1, $cycle - $delay - $lag - $travel))->repeat('loop');
-            $trace = fn (Paint $paint) => Node::path($d, $paint)
-                ->trim(0, 0)
-                ->animate('trimStart', $tail)
-                ->animate('trimEnd', $head);
-
-            $nodes[] = Node::path($d, Paint::fill()->linearGradient(0, 0, 0, JumpWordmark::HEIGHT, ['#EF4444', '#B91C1C']));
-            $nodes[] = Node::path($d, Paint::stroke('#DC2626', 3)->join('round'));
-            $traces[] = $trace(Paint::stroke('#FF4D3D', 5)->cap('round')->blur(3)->opacity(0.85));
-            $traces[] = $trace(Paint::stroke('#FFE2A8', 1.6)->cap('round'));
+        // Deterministic angles and lifetimes keep the scene stable through LAN events.
+        // Skia owns playback and automatically pauses on devices with reduced motion.
+        for ($i = 0; $i < 26; $i++) {
+            $angle = deg2rad($i * 137.508);
+            $duration = 5 + fmod(($i + 1) * 0.372, 1) * 5;
+            $distance = 118 + ($i * 13 % 22);
+            $drift = $i * 7 % 19 - 9;
+            $x = cos($angle);
+            $y = sin($angle);
+            $scene->add(
+                Node::circle(0, 0, 4, Paint::fill()->radialGradient(0, 0, 4,
+                    ['#FFFBDC', '#FFDA80', '#FF832570', '#FF520000'], [0, 0.14, 0.34, 1]))
+                    ->animate('translateX', Animation::between(193 + 92 * $x, 193 + $distance * $x - $drift * $y, $duration, 'easeOut'))
+                    ->animate('translateY', Animation::between(145 + 91 * $y, 145 + $distance * $y + $drift * $x, $duration, 'easeOut'))
+                    ->animate('opacity', Animation::sequence(
+                        Animation::between(0, 0.94, $duration * 0.16, 'easeOut', 'once'),
+                        Animation::between(0.94, 0, $duration * 0.84, 'easeInOut', 'once'),
+                    )->repeat()),
+            );
         }
 
-        return Node::group([...$nodes, ...$traces])->transform($x, $y);
+        return $scene;
     }
 
     /**
@@ -169,14 +121,14 @@ class JumpSkia
         );
     }
 
-    /** Expanding white ripples around a dot — "searching the network". For the red pill. */
+    /** Expanding ripples while discovering nearby servers. */
     public static function radar(): Scene
     {
-        $scene = Scene::make(32, 32)->add(Node::circle(16, 16, 3, Paint::fill('#FFFFFF')));
+        $scene = Scene::make(32, 32)->add(Node::circle(16, 16, 3, Paint::fill('#FF985B')));
 
         foreach ([1.7, 2.6] as $secs) {
             $scene->add(
-                Node::circle(0, 0, 8, Paint::stroke('#FFFFFF', 1.6))
+                Node::circle(0, 0, 8, Paint::stroke('#FF985B', 1.6))
                     ->transform(16, 16)
                     ->animate('scaleX', Animation::between(0.4, 1.8, $secs, 'easeOut', 'loop'))
                     ->animate('scaleY', Animation::between(0.4, 1.8, $secs, 'easeOut', 'loop'))

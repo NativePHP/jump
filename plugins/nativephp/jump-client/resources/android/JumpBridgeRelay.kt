@@ -362,6 +362,12 @@ object JumpBridgeRelay {
             return
         }
 
+        // Only Jump's own preview can request a screenshot from embedded PHP.
+        if (method == "JumpClient.CapturePreview") {
+            sendResponse(requestId, null, "Unavailable to remote sessions")
+            return
+        }
+
         // Element.* drive the native element renderer — handled off the main
         // thread (event delivery + publish must never be gated on rendering).
         if (method.startsWith("Element.")) {
