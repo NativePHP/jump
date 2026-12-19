@@ -4,11 +4,11 @@ namespace App\NativeComponents;
 
 use App\NativeComponents\Concerns\InteractsWithDiscovery;
 use App\Support\DiscoveredServers;
+use App\Support\JumpCode;
 use Illuminate\View\View;
 use Native\Mobile\Attributes\On;
 use Native\Mobile\Edge\NativeComponent;
 use Native\Mobile\Events\Scanner\CodeScanned;
-use Native\Mobile\Facades\Scanner;
 
 /** SuperNative preview launcher. LAN discovery remains available alongside cloud QR pairing. */
 class Home extends NativeComponent
@@ -34,36 +34,34 @@ class Home extends NativeComponent
     public function scan(): void
     {
         $this->invalidCode = false;
-        Scanner::scan()->prompt('Scan a SuperNative or local Jump QR code');
+        JumpCode::scan();
     }
 
-    /**
-     * A scanned jump://connect?host=&port= QR connects to that dev server.
-     * Routed through the trait's connect() so the first-time escape-hatch
-     * coaching sheet gates this path too.
-     */
     #[On(CodeScanned::class)]
-    public function codeScanned(string $data): void
+    public function codeScanned(string $data, ?string $id = null): void
     {
-        $this->invalidCode = false;
-        // Never treat a malformed cloud QR as a LAN host/port instruction.
-        if (str_starts_with(strtolower($data), 'jump://supernative')) {
-            if (preg_match('~^jump://supernative\?ticket=([a-zA-Z0-9]{64})$~D', $data, $match)) {
-                // Keep this out of navigation URLs, history and public state.
-                app()->instance('jump.pending-supernative', $match[1]);
-                $this->navigate('/supernative');
-            } else {
-                $this->invalidCode = true;
-            }
-
+        // A late result from a dismissed preview cannot launch a new session here.
+        if (str_starts_with($id ?? '', 'reconnect-')) {
             return;
         }
 
-        if (preg_match('#[?&]host=([^&]+).*?[?&]port=([^&]+)#', $data, $m)
-            || preg_match('#"host"\s*:\s*"([^"]+)".*?"port"\s*:\s*"?([^",}]+)#', $data, $m)) {
-            $this->connect(urldecode($m[1]), urldecode($m[2]));
-        } else {
-            $this->invalidCode = true;
+        $code = JumpCode::parse($data);
+        $this->invalidCode = $code === null;
+        if (isset($code['ticket'])) {
+            app()->instance('jump.pending-supernative', $code['ticket']);
+            $this->navigate('/supernative');
+        } elseif ($code) {
+            $this->connect($code['host'], $code['port']);
+        }
+    }
+
+    public function onResume(): void
+    {
+        // Local sessions take over the launcher and need its first-run exit hint.
+        if (app()->bound('jump.pending-local')) {
+            $local = app('jump.pending-local');
+            app()->forgetInstance('jump.pending-local');
+            $this->connect($local['host'], $local['port']);
         }
     }
 

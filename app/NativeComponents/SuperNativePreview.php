@@ -6,6 +6,7 @@ namespace App\NativeComponents;
 
 use App\NativeComponents\Concerns\HandlesSuperNativeAuth;
 use App\NativeComponents\Concerns\HandlesSuperNativePhoto;
+use App\Support\JumpCode;
 use App\Support\SuperNativeLive;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\ConnectionException;
@@ -20,6 +21,8 @@ use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\Layouts\Builders\TabBarOptions;
 use Native\Mobile\Edge\NativeComponent;
 use Native\Mobile\Events\Motion\ShakeDetected;
+use Native\Mobile\Events\Scanner\CodeScanned;
+use Native\Mobile\Events\Scanner\ScannerCancelled;
 use Native\Mobile\Facades\Dialog;
 use NativePHP\JumpClient\Facades\JumpClient;
 use Throwable;
@@ -51,6 +54,8 @@ final class SuperNativePreview extends NativeComponent
     private ?string $lastSimulatorVisit = null;
 
     private ?string $message = null;
+
+    private ?string $reconnectScan = null;
 
     private int $missed = 0;
 
@@ -860,8 +865,57 @@ final class SuperNativePreview extends NativeComponent
         $this->clearAccountContent();
         $this->resetAuthForm();
         $this->lastSimulatorVisit = null;
+        $this->reconnectScan = null;
         $this->authHost = $this->token = $this->etag = $this->snapshot = null;
         $this->message = $message;
+    }
+
+    public function scan(): void
+    {
+        if ($this->token !== null || $this->snapshot !== null) {
+            return;
+        }
+
+        // Some native dismissals send no cancellation event. A new tap supersedes the old scan.
+        $this->reconnectScan = 'reconnect-'.Str::uuid();
+        JumpCode::scan($this->reconnectScan);
+    }
+
+    #[On(ScannerCancelled::class)]
+    public function scanCancelled(?string $id = null, ?string $reason = null): void
+    {
+        if ($this->reconnectScan !== null && $this->reconnectScan === $id) {
+            $this->reconnectScan = null;
+            if ($reason === 'permission_denied') {
+                $this->message = 'Allow camera access in Settings, then scan a new QR code.';
+            }
+        }
+    }
+
+    #[On(CodeScanned::class)]
+    public function reconnect(string $data, ?string $id = null): void
+    {
+        if ($this->reconnectScan === null || $id !== $this->reconnectScan) {
+            return;
+        }
+        $this->reconnectScan = null;
+        $code = JumpCode::parse($data);
+        if (! $code) {
+            $this->message = 'That code didn’t work. Scan a new SuperNative or local Jump QR code.';
+
+            return;
+        }
+
+        if (isset($code['ticket'])) {
+            // Remount with fresh session state, keeping tickets out of URLs and Back history.
+            app()->instance('jump.pending-supernative', $code['ticket']);
+            $this->replace('/supernative');
+
+            return;
+        }
+
+        app()->instance('jump.pending-local', $code);
+        $this->leavePreview();
     }
 
     public function leavePreview(): void

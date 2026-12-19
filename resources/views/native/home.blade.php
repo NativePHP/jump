@@ -14,12 +14,7 @@
                     <text class="w-full text-sm text-center text-[#FFAB79] pt-4">That code didn’t work. Show a new QR code in SuperNative and scan again.</text>
                 @endif
 
-                <pressable @press="scan" class="w-full pt-7">
-                    <row class="w-full items-center justify-center gap-3 py-4 bg-[#FF752F] rounded-full">
-                        <native:icon :ios="App\Icons\Ios::QrcodeViewfinder" :android="App\Icons\Android::QrCodeScanner" :size="23" color="#100B08"/>
-                        <text class="text-lg font-semibold text-[#100B08]">Scan QR code</text>
-                    </row>
-                </pressable>
+                @include('native.home.scan-button')
                 <pressable @press="toggleServers" class="w-full mt-3">
                     <row class="w-full items-center justify-center gap-2 px-3 py-4 rounded-full border border-[#363330]">
                         <skia-canvas :scene="App\Support\JumpSkia::radar()" fit="contain" animated

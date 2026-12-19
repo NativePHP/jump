@@ -8,6 +8,7 @@ use Native\Mobile\Events\Async\AsyncTaskFailed;
 use Native\Mobile\Events\Async\AsyncTaskFinished;
 use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Events\Scanner\CodeScanned;
+use Native\Mobile\Events\Scanner\ScannerCancelled;
 use Native\Mobile\Facades\Device;
 use Native\Mobile\Support\AsyncTaskRunner;
 use Native\Mobile\Support\AsyncTaskTransport;
@@ -378,19 +379,90 @@ test('a preview can load, end and return to Jump without retaining project conte
     ]);
 
     scanJumpPreview(str_repeat('a', 64))
-        ->assertSee('SuperNative is updating the preview…')->assertDontSee('ended.')
+        ->assertSee('SuperNative is updating the preview…')->assertDontSee('ended.')->assertDontSee('Scan QR code')
         ->firePoll('refreshPreview')->assertSee('Upcoming events')->assertDontSee('Return to Jump')
         ->firePoll('refreshPreview')
         ->assertElement('column', fn (array $node) => ($node['props']['ref'] ?? null) === 'jump-preview-status')
         ->assertSkiaCanvas('supernative-mark')
         ->assertSkiaCanvas('jump-hero', fn (array $props) => $props['animated'] === true)
-        ->assertSee('Preview')->assertSee('ended.')->assertSee('To reconnect, show a new QR code in SuperNative and scan it with Jump.')
-        ->assertDontSee('Upcoming events')->assertDontSee('How it works')->assertDontSee('Scan QR code')
+        ->assertSee('Preview')->assertSee('ended.')->assertSee('Show a new QR code in SuperNative, then scan it here to reconnect.')
+        ->assertDontSee('Upcoming events')->assertDontSee('How it works')->assertSee('Scan QR code')
         ->firePoll('refreshPreview')->tap('Return to Jump')->assertWentBack()
         ->goBack()->assertSee('Scan QR code')->assertSee('Nearby servers')->assertNativeNotCalled('Scanner.Scan');
 
     expect(liveJumpRequests('relay'))->toHaveCount(3);
 });
+
+function scanFromPreviewStatus(TestableComponent $screen): string
+{
+    $screen->tap('Scan QR code')->assertNoNavigation();
+    $scans = $screen->bridge()->callsTo('Scanner.Scan');
+
+    return $scans[array_key_last($scans)]['params']['id'];
+}
+
+test('rescanning replaces the expired screen and claims a fresh ticket exactly once', function (?string $platform) {
+    $grant = fn (string $letter) => ['token' => str_repeat($letter, 64), 'expires_at' => now()->addMinutes(10)->toIso8601String()];
+    Http::fake([
+        JUMP_PREVIEW_API.'/claim' => Http::sequence()->push($grant('b'))->push($grant('d')),
+        JUMP_PREVIEW_API.'/relay' => Http::sequence()->push(jumpPreviewSnapshot())->pushStatus(410)->push(jumpPreviewSnapshot('Fresh frame')),
+        '*' => Http::response('', 404),
+    ]);
+    $ticket = str_repeat('c', 64);
+    $qr = ['data' => 'jump://supernative?ticket='.$ticket, 'format' => 'qr'];
+    $screen = scanJumpPreview(str_repeat('a', 64), $platform)->tap('View event')
+        ->assertDontSee('Scan QR code')->call('scan')->assertNativeNotCalled('Scanner.Scan')
+        ->firePoll('refreshPreview')->assertSee('ended.')->assertDontSee('Morning swim');
+    $id = scanFromPreviewStatus($screen);
+    $screen->emitNative(CodeScanned::class, $qr + ['id' => $id])->assertReplacedWith('/supernative');
+    expect(json_encode($screen->navigationIntent()))->not->toContain($ticket);
+    $fresh = $screen->follow()->assertSee('Upcoming events')->assertDontSee('ended.')
+        ->emitNative(CodeScanned::class, $qr + ['id' => $id])->assertNoNavigation()
+        ->tap('View event')->assertSee('Fresh frame');
+    expect(json_encode($fresh->tree()))->not->toContain($ticket)
+        ->and(app()->bound('jump.pending-supernative'))->toBeFalse()
+        ->and(jumpPreviewRequests())->toBe([
+            ['POST', JUMP_PREVIEW_API.'/claim', ['Bearer '.str_repeat('a', 64)], []],
+            ['GET', JUMP_PREVIEW_API.'/relay', ['Bearer '.str_repeat('b', 64)], []],
+            ['GET', JUMP_PREVIEW_API.'/relay', ['Bearer '.str_repeat('b', 64)], []],
+            ['POST', JUMP_PREVIEW_API.'/claim', ['Bearer '.$ticket], []],
+            ['GET', JUMP_PREVIEW_API.'/relay', ['Bearer '.str_repeat('d', 64)], []],
+        ]);
+    if ($platform === null) {
+        $fresh->call('leavePreview')->assertWentBack()->goBack()->assertSee('Nearby servers')
+            ->emitNative(CodeScanned::class, $qr + ['id' => $id])->assertNoNavigation();
+    }
+})->with(['ios', 'android', 'navigation stack' => [null]]);
+
+test('cancelled, superseded, and invalid codes stay on the status screen with a working retry', function () {
+    Http::fake([JUMP_PREVIEW_API.'/claim' => Http::response([], 410), '*' => Http::response('', 404)]);
+    $screen = scanJumpPreview(str_repeat('a', 64));
+    $qr = ['data' => 'jump://supernative?ticket='.str_repeat('b', 64), 'format' => 'qr'];
+    $first = scanFromPreviewStatus($screen);
+    $screen->emitNative(ScannerCancelled::class, ['id' => $first, 'cancelled' => true])
+        ->emitNative(CodeScanned::class, $qr + ['id' => $first])->assertNoNavigation()->assertSee('Return to Jump');
+    $second = scanFromPreviewStatus($screen);
+    $third = scanFromPreviewStatus($screen);
+    $screen->emitNative(CodeScanned::class, $qr + ['id' => $second])->assertNoNavigation()
+        ->emitNative(CodeScanned::class, ['data' => $qr['data'].'&host=example.invalid&port=3000', 'id' => $third])
+        ->assertNoNavigation()->assertNativeNotCalled('JumpClient.Connect')->assertDontSee($qr['data'])
+        ->assertSee('That code didn’t work. Scan a new SuperNative or local Jump QR code.');
+    $fourth = scanFromPreviewStatus($screen);
+    $screen->emitNative(ScannerCancelled::class, ['id' => $fourth, 'reason' => 'permission_denied'])
+        ->assertSee('Allow camera access in Settings, then scan a new QR code.')
+        ->assertSee('Scan QR code')->tap('Return to Jump')->assertWentBack();
+    expect(jumpPreviewRequests())->toHaveCount(1);
+});
+
+test('rescanning a local Jump code uses the launcher’s existing exit coaching', function (string $code) {
+    Http::fake([JUMP_PREVIEW_API.'/claim' => Http::response([], 410), '*' => Http::response('', 404)]);
+    $screen = scanJumpPreview(str_repeat('a', 64));
+    $id = scanFromPreviewStatus($screen);
+    $screen->emitNative(CodeScanned::class, ['data' => $code, 'format' => 'qr', 'id' => $id])
+        ->assertWentBack()->goBack()->assertSet('showExitHint', true)->assertNativeNotCalled('JumpClient.Connect')
+        ->press('connectPending')->assertNativeCalled('JumpClient.Connect', fn ($params) => $params['host'] === '10.0.0.11' && $params['port'] === '3000');
+    expect(app()->bound('jump.pending-local'))->toBeFalse()->and(jumpPreviewRequests())->toHaveCount(1);
+})->with(['jump://connect?host=10.0.0.11&port=3000', '{"host":"10.0.0.11","port":3000}']);
 
 test('a rejected one-time scan cannot fetch screens or be replayed by reopening the route', function (string $platform) {
     $ticket = bin2hex(random_bytes(32));
