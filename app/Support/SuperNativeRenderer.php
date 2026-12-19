@@ -31,6 +31,10 @@ final class SuperNativeRenderer
         'time' => 'g:i A', 'time:24' => 'H:i', 'datetime' => 'M j, g:i A',
     ];
 
+    private SuperNativeControls $controls;
+
+    private int $drawings = 0;
+
     private ?Carbon $clock = null;
 
     private array $screens = [];
@@ -205,7 +209,7 @@ final class SuperNativeRenderer
     }
 
     /** Append to the current Blade render, preserving the shell's callback registry. */
-    public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true): void
+    public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true, array $values = []): void
     {
         $renderer = new self($data, $frame);
         if (($data['live'] ?? false) && ($frame?->screen['path'] ?? null) !== $path) {
@@ -213,6 +217,7 @@ final class SuperNativeRenderer
         }
         $screen = $frame?->screen ?? $renderer->screens[$path] ?? throw new InvalidArgumentException('Missing preview screen.');
         $renderer->checkScreen($screen);
+        $renderer->controls = new SuperNativeControls($screen, $values);
         $nodes = $screen['nodes'];
         // Only the first root row can represent system chrome. Replace its
         // v1 fallback in place, outside both the scroll view and content box.
@@ -344,6 +349,12 @@ final class SuperNativeRenderer
             $children = $node['children'] ?? [];
             if (! is_array($input) || count($input) > 12 || ! is_string($input['class'] ?? '') || strlen($input['class'] ?? '') > 900) {
                 throw new InvalidArgumentException('Invalid preview attributes.');
+            }
+            if (isset($node['control'])) {
+                if (isset($node['to']) || isset($node['top_bar']) || ! in_array($type, ['column', 'row', 'text', 'icon', 'spacer'], true)) {
+                    throw new InvalidArgumentException('Invalid control target.');
+                }
+                SuperNativeControls::check($node['control']);
             }
             if ($type === 'pressable') {
                 $this->checkDestination($node['to'] ?? null);
@@ -483,10 +494,96 @@ final class SuperNativeRenderer
             && array_all($node['children'] ?? [], self::decorative(...));
     }
 
+    // NativePHP collects darkFrom, darkVia and darkTo on the base gradient.
+    // Parsing dark: stops together loses all but the last nested gradient.
+    private static function gradient(string $classes): ?array
+    {
+        if (! preg_match_all('/(?:^|\s)dark:((from|via|to)-#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?)(?=\s|$)/', $classes, $matches, PREG_SET_ORDER)) {
+            return null;
+        }
+        $gradient = TailwindParser::parse($classes)['gradient'] ?? [];
+        foreach ($matches as [, $class, $stop]) {
+            $color = TailwindParser::parse($class)['gradient'][$stop] ?? null;
+            if (isset($gradient[$stop]) && $color !== null) {
+                $gradient['dark'.ucfirst($stop)] = $color;
+            }
+        }
+
+        return $gradient;
+    }
+
+    private function control(array $node, array $attrs): void
+    {
+        $c = $node['control'];
+        $id = $c['id'];
+        $revision = $this->controls->revision;
+        $args = "'{$revision}', {$id}";
+        $attrs['ref'] = "preview-{$id}";
+        $attrs['native-key'] = "control-{$revision}-{$id}";
+        if (in_array($c['kind'], ['choice', 'change', 'radio'], true)) {
+            $attrs['_press'] = "pressPreview({$args})";
+            $children = $node['children'] ?? [];
+            if ($node['type'] === 'row') {
+                $attrs['class'] .= ' flex-row';
+            } elseif ($c['kind'] === 'radio') {
+                $on = $this->controls->picked($c);
+                $children = [['type' => 'icon', 'attrs' => [
+                    'name' => $on ? 'radio_button_checked' : 'radio_button_unchecked',
+                    'ios' => $on ? 'largecircle.fill.circle' : 'circle',
+                    'class' => 'text-theme-primary',
+                ]]];
+            } elseif (in_array($node['type'], ['text', 'icon'], true)) {
+                unset($node['control']);
+                $node['attrs']['class'] = implode(' ', preg_grep('/^(?:\w+:)*(?:text-|font-|tracking-|leading-)/', explode(' ', $attrs['class'])));
+                $attrs['class'] .= ' items-center justify-center';
+                $children = [$node];
+            }
+            Collector::open('pressable', $attrs);
+            $this->nodes($children, false);
+            Collector::close();
+
+            return;
+        }
+
+        $attrs['_change'] = "changePreview({$args})";
+        $value = $this->controls->value($c);
+        $type = $c['kind'];
+        if ($type === 'input') {
+            $type = 'bare_text_input';
+            $input = $node['attrs'] ?? [];
+            $attrs['secure'] = $c['secure'] ?? false;
+            $filled = ! $attrs['secure'] && ($c['filled'] ?? false);
+            $text = $this->displayText($input, 'text');
+            $attrs['placeholder'] = $filled ? '' : $text;
+            $attrs['class'] = preg_replace('/^opacity-60\s*/', '', $attrs['class']);
+            $attrs['max-length'] = $c['limit'];
+            $attrs['multiline'] = ! $attrs['secure'] && ($c['multiline'] ?? false);
+            if (in_array($c['keyboard'] ?? '', ['email', 'phone', 'number', 'decimal', 'url'], true)) {
+                $attrs['keyboard'] = $c['keyboard'];
+            }
+            if (isset($input['font'])) {
+                $attrs['font'] = $this->font($input['font']);
+            }
+            $value = (string) ($value ?? ($filled ? $text : ''));
+        } elseif ($type === 'select') {
+            $attrs['options'] = $c['options'];
+        } elseif ($type === 'slider') {
+            // The v1 fallback is just a painted four-point track.
+            $attrs['class'] = 'w-full h-11';
+            $attrs += ['min' => $c['min'], 'max' => $c['max'], 'step' => $c['step'] ?? 0];
+        }
+
+        Collector::leaf($type, $attrs + ['value' => $value]);
+    }
+
     private function nodes(array $nodes, bool $root = true, bool $backdrop = false): void
     {
         foreach ($nodes as $index => $node) {
             $kind = $node['type'];
+            $control = $node['control'] ?? null;
+            if (($control['kind'] ?? null) === 'choice') {
+                $node = $this->controls->choice($node);
+            }
             $input = $node['attrs'] ?? [];
             $class = $this->classes($input['class'] ?? '');
             // Full-height designs share the screen with their tabs.
@@ -494,6 +591,23 @@ final class SuperNativeRenderer
                 $class = preg_replace('/(?<!\S)h-full(?!\S)/', 'flex-1', $class);
             }
             $attrs = ['class' => $class];
+            if ($gradient = self::gradient($class)) {
+                $attrs['gradient'] = $gradient;
+            }
+            if ($control) {
+                if ($control['kind'] === 'read') {
+                    $input['text'] = $this->controls->label($control);
+                    unset($input['text_parts']);
+                } else {
+                    $this->control($node, $attrs);
+
+                    continue;
+                }
+            }
+            if ($kind === 'column' && empty($node['children']) && isset($node['drawing'])
+                && ++$this->drawings <= 16 && SuperNativeDrawing::render($node['drawing'], $class)) {
+                continue;
+            }
             if ($backdrop && self::fullLayer($node) && self::decorative($node)) {
                 // Local marker only. The iOS renderer expands this fixed paint,
                 // never the scroller or the controls in front of it.

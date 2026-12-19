@@ -16,6 +16,12 @@
 
 When you use live data, the preview can read and write to your project's API. Use a test account when you want to keep test data separate.
 
+### Test choices, fields and drawings
+
+Select a timer option, change a switch or type in a field. Sample edits are local to this preview. You can visit another screen and return to see your selection. Editing the design or ending the session can reset it. With live data, check any prefilled fields and review the action before confirming a write.
+
+A selected duration is a choice. Playing audio or starting a countdown requires app logic. Jump renders supported static SVG artwork through its bundled Skia plugin. Check photo overlays in both appearances on your phone. If you see only labels or empty artwork, use a current Jump build and scan a fresh code.
+
 ## Connect a local project
 
 Jump still supports the [NativePHP Mobile](https://nativephp.com/docs/mobile) CLI. Connect the phone and computer to the same network, then run this in the Laravel project you want to preview.
