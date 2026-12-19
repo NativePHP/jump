@@ -199,7 +199,7 @@ trait HandlesSuperNativePhoto
                 $this->showSaved();
                 $this->loadLive();
             } elseif (in_array($response->status(), [401, 404, 410], true)) {
-                $this->endPreview('The live preview ended. Scan a new code to reconnect.');
+                $this->endPreview();
             } elseif ($response->status() === 403 && $this->authHost !== null) {
                 $this->reloadAccount(true);
             } elseif (in_array($response->status(), [403, 409], true)) {

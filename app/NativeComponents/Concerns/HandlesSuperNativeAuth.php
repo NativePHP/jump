@@ -85,7 +85,7 @@ trait HandlesSuperNativeAuth
             return false;
         }
         if ($this->expires <= time()) {
-            $this->endPreview('The preview ended. Scan a new code to reconnect.');
+            $this->endPreview();
 
             return false;
         }
@@ -199,7 +199,7 @@ trait HandlesSuperNativeAuth
                 'mode' => $mode, 'request_id' => $this->authAttempt['id'], ...$fields,
             ]);
             if (in_array($response->status(), [401, 404, 410], true)) {
-                $this->endPreview('The preview ended. Scan a new code to reconnect.');
+                $this->endPreview();
 
                 return;
             }

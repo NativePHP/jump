@@ -10,15 +10,8 @@
                 <text class="font-semibold text-theme-on-primary">Try again</text>
             </pressable>
         </column>
-    @elseif ($data)
-        @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame, $canGoBack))
     @else
-        <column class="w-full flex-1 px-8 items-center justify-center gap-5">
-            <text class="text-lg font-semibold text-center text-theme-on-surface">{{ $message ?? 'Connecting to SuperNative…' }}</text>
-            <pressable @press="leavePreview" class="rounded-xl px-5 py-4 bg-theme-primary">
-                <text class="font-semibold text-theme-on-primary">Return to Jump</text>
-            </pressable>
-        </column>
+        @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame, $canGoBack))
     @endif
     @if ($data && ($toolsOpen || $readError || $needsAuth))
         @include('native.supernative-tools')

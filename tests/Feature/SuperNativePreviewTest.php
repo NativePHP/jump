@@ -370,16 +370,40 @@ test('revocation clears the current frame and stops reads even when the componen
     ]);
 });
 
-test('a rejected one-time scan cannot fetch screens or be replayed by reopening the route', function () {
+test('a preview can load, end and return to Jump without retaining project content or retrying', function () {
+    Http::fake([
+        JUMP_PREVIEW_API.'/claim' => Http::response(['token' => str_repeat('b', 64), 'expires_at' => now()->addMinutes(10)->toIso8601String()]),
+        JUMP_PREVIEW_API.'/relay' => Http::sequence()->push(['updating' => true], 202)->push(jumpPreviewSnapshot())->pushStatus(410),
+        '*' => Http::response('', 404),
+    ]);
+
+    scanJumpPreview(str_repeat('a', 64))
+        ->assertSee('SuperNative is updating the preview…')->assertDontSee('ended.')
+        ->firePoll('refreshPreview')->assertSee('Upcoming events')->assertDontSee('Return to Jump')
+        ->firePoll('refreshPreview')
+        ->assertElement('column', fn (array $node) => ($node['props']['ref'] ?? null) === 'jump-preview-status')
+        ->assertSkiaCanvas('supernative-mark')
+        ->assertSkiaCanvas('jump-hero', fn (array $props) => $props['animated'] === true)
+        ->assertSee('Preview')->assertSee('ended.')->assertSee('To reconnect, show a new QR code in SuperNative and scan it with Jump.')
+        ->assertDontSee('Upcoming events')->assertDontSee('How it works')->assertDontSee('Scan QR code')
+        ->firePoll('refreshPreview')->tap('Return to Jump')->assertWentBack()
+        ->goBack()->assertSee('Scan QR code')->assertSee('Nearby servers')->assertNativeNotCalled('Scanner.Scan');
+
+    expect(liveJumpRequests('relay'))->toHaveCount(3);
+});
+
+test('a rejected one-time scan cannot fetch screens or be replayed by reopening the route', function (string $platform) {
     $ticket = bin2hex(random_bytes(32));
     Http::fake([JUMP_PREVIEW_API.'/claim' => Http::response([], 410), '*' => Http::response('', 404)]);
 
-    scanJumpPreview($ticket)->assertDontSee($ticket)->call('refreshPreview');
+    scanJumpPreview($ticket, $platform)->assertDontSee($ticket)->assertSkiaCanvas('jump-hero')
+        ->assertSee('This code has expired or was already scanned. Show a new QR code in SuperNative.')
+        ->assertDontSee('ended.')->call('refreshPreview');
     Native::visit('/supernative')->assertDontSee($ticket);
     expect(jumpPreviewRequests())->toBe([
         ['POST', JUMP_PREVIEW_API.'/claim', ['Bearer '.$ticket], []],
     ]);
-});
+})->with(['ios', 'android']);
 
 test('invalid preview codes cannot select a server or start a remote session', function (string $code) {
     Http::fake();

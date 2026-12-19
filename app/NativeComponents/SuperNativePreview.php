@@ -279,7 +279,7 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
         if ($this->expires <= time()) {
-            $this->endPreview('Your preview has ended. Scan a new code to continue.');
+            $this->endPreview();
 
             return;
         }
@@ -323,7 +323,7 @@ final class SuperNativePreview extends NativeComponent
             }
             if (! $response->ok()) {
                 $this->endPreview(match ($response->status()) {
-                    401, 403, 404, 410 => 'This preview ended. Show a new QR code in SuperNative to reconnect.',
+                    401, 403, 404, 410 => null,
                     422 => 'This design cannot be previewed yet. Try a project with 1–30 finished screens.',
                     default => 'SuperNative could not load this preview. Try again with a new code.',
                 });
@@ -416,7 +416,7 @@ final class SuperNativePreview extends NativeComponent
     public function go(string $destination): void
     {
         if (! $this->snapshot || time() >= $this->expires) {
-            $this->endPreview('The preview ended. Scan a new code to reconnect.');
+            $this->endPreview();
 
             return;
         }
@@ -463,7 +463,7 @@ final class SuperNativePreview extends NativeComponent
             return false;
         }
         if ($this->expires <= time()) {
-            $this->endPreview('Your preview has ended. Scan a new code to continue.');
+            $this->endPreview();
 
             return false;
         }
@@ -489,7 +489,7 @@ final class SuperNativePreview extends NativeComponent
                 return;
             }
             if (in_array($response->status(), [401, 404, 410], true)) {
-                $this->endPreview('The live preview ended. Scan a new code to reconnect.');
+                $this->endPreview();
 
                 return;
             }
@@ -636,7 +636,7 @@ final class SuperNativePreview extends NativeComponent
                 return;
             }
             if (in_array($response->status(), [401, 404, 410], true)) {
-                $this->endPreview('The live preview ended. Scan a new code to reconnect.');
+                $this->endPreview();
 
                 return;
             }
@@ -686,7 +686,7 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
         if ($this->expires <= time()) {
-            $this->endPreview('Your preview has ended. Scan a new code to continue.');
+            $this->endPreview();
 
             return;
         }
@@ -733,7 +733,7 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
         if ($this->expires <= time()) {
-            $this->endPreview('Your preview has ended. Scan a new code to continue.');
+            $this->endPreview();
 
             return;
         }
@@ -815,7 +815,7 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
         if (in_array($status, [401, 403, 404, 410], true)) {
-            $this->endPreview('This preview ended. Show a new QR code in SuperNative to reconnect.');
+            $this->endPreview();
 
             return;
         }
@@ -854,6 +854,7 @@ final class SuperNativePreview extends NativeComponent
         $this->history = [];
     }
 
+    /** With no specific failure, show the normal end-of-session reconnect instructions. */
     private function endPreview(?string $message = null): void
     {
         $this->clearAccountContent();
@@ -879,7 +880,8 @@ final class SuperNativePreview extends NativeComponent
     {
         $bar = $this->needsAuth() || $this->readError ? null : ($this->currentScreen()['nodes'][0]['top_bar'] ?? null);
 
-        return view('native.supernative', [
+        return view($this->snapshot === null ? 'native.supernative-status' : 'native.supernative', [
+            'connecting' => $this->token !== null,
             'nativeBar' => $bar,
             'toolsOpen' => $this->toolsOpen,
             ...$this->authView(),

@@ -81,18 +81,22 @@ test('LAN discovery updates in place and still gates the first local session', f
         ->press('connectPending')->assertNativeCalled('JumpClient.Connect');
 });
 
-test('Android applies light system icons on Home and restores the configured style when leaving', function () {
+test('Android uses light icons on both dark Jump screens and restores the configured style in previews', function () {
     $temp = sys_get_temp_dir().'/jump-home-bars-'.bin2hex(random_bytes(10));
     $path = '/app/src/main/java/com/nativephp/mobile/ui/MainActivity.kt';
     $file = $temp.$path;
     try {
         File::ensureDirectoryExists(dirname($file));
         File::copy(base_path('vendor/nativephp/mobile/resources/androidstudio'.$path), $file);
-        foreach ([1, 2] as $pass) {
+        foreach ([1, 2, 3] as $pass) {
+            if ($pass === 2) {
+                // Upgrade a shell that was generated before preview status was themed.
+                File::put($file, str_replace('?.let { it == "jump-launcher" || it == "jump-preview-status" } == true', ' == "jump-launcher"', File::get($file)));
+            }
             $this->artisan('native:jump-client:patch-shell', ['--platform' => 'android', '--build-path' => $temp])->assertSuccessful();
             $activity = File::get($file);
             expect(substr_count($activity, 'val jumpLauncherVisible by remember'))->toBe(1)
-                ->and($activity)->toContain('getString("ref") == "jump-launcher"', 'bars.isAppearanceLightStatusBars = false', 'onDispose { configureStatusBar() }');
+                ->and($activity)->toContain('it == "jump-launcher" || it == "jump-preview-status"', 'bars.isAppearanceLightStatusBars = false', 'onDispose { configureStatusBar() }');
         }
     } finally {
         File::deleteDirectory($temp);

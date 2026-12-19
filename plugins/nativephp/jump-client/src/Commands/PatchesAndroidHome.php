@@ -6,7 +6,7 @@ use RuntimeException;
 
 trait PatchesAndroidHome
 {
-    /** The launcher always has a near-black backdrop, even on a light device. */
+    /** The launcher and preview status always have a near-black backdrop, even on a light device. */
     private function patchAndroidHome(): void
     {
         $file = $this->buildPath().'/app/src/main/java/com/nativephp/mobile/ui/MainActivity.kt';
@@ -15,7 +15,15 @@ trait PatchesAndroidHome
         }
 
         $source = file_get_contents($file);
+        $oldCheck = 'getString("ref") == "jump-launcher"';
+        $check = 'getString("ref")?.let { it == "jump-launcher" || it == "jump-preview-status" } == true';
         if (str_contains($source, 'val jumpLauncherVisible by remember')) {
+            // Incremental builds can already have the launcher-only hook.
+            if (! str_contains($source, $check) && (substr_count($source, $oldCheck) !== 1
+                || file_put_contents($file, str_replace($oldCheck, $check, $source)) === false)) {
+                throw new RuntimeException('jump-client: could not update the Android system bars hook.');
+            }
+
             return;
         }
 
@@ -26,11 +34,11 @@ trait PatchesAndroidHome
 
         // React to screen changes, not every incoming preview frame. MainActivity
         // reapplies its configured style on configuration changes, so repeat the
-        // override there and hand control back as soon as the launcher leaves.
-        $hook = <<<'KOTLIN'
+        // override there and hand control back when entering a preview.
+        $hook = <<<KOTLIN
                                             val jumpLauncherVisible by remember {
                                                 derivedStateOf {
-                                                    NativeUIBridge.currentTree.value?.root?.props?.getString("ref") == "jump-launcher"
+                                                    NativeUIBridge.currentTree.value?.root?.props?.{$check}
                                                 }
                                             }
                                             if (jumpLauncherVisible) {
