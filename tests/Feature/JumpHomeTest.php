@@ -70,6 +70,17 @@ test('the launcher offers a retry after an invalid code and keeps the scanned va
     $screen->press('scan')->assertSet('invalidCode', false)->assertNativeCalled('Scanner.Scan');
 });
 
+test('web codes outside the exact SuperNative preview format never start local or cloud sessions', function (string $code) {
+    Native::visit('/')->emitNative(CodeScanned::class, ['data' => $code, 'format' => 'qr'])
+        ->assertSet('invalidCode', true)->assertNoNavigation()->assertNativeNotCalled('JumpClient.Connect');
+})->with([
+    'http://app.supernative.app/jump/preview/12345678-1234-4123-abcd-123456789012',
+    'https://app.supernative.app.example.com/jump/preview/12345678-1234-4123-abcd-123456789012',
+    'https://app.supernative.app/jump/preview/12345678-1234-4123-abcd-123456789012?host=example.com&port=80',
+    'https://app.supernative.app/jump/preview/invalid',
+    'https://app.supernative.app/jump/preview/../../account',
+]);
+
 test('LAN discovery updates in place and still gates the first local session', function () {
     $server = ['host' => '192.168.1.2', 'port' => '3000', 'name' => 'Local preview'];
     Native::visit('/')->press('toggleServers')->assertSet('showServers', true)
