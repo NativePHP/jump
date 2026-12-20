@@ -251,7 +251,12 @@ final class SuperNativeRenderer
             'class' => $renderer->classes('w-full flex-1 bg-theme-background'),
             'native-key' => 'preview-'.substr($path, 1),
         ]);
-        $renderer->nodes($nodes);
+        if (isset($screen['sheet']) && $canGoBack) {
+            $renderer->gestures->scrolling->background($data, $frame, $values);
+            SuperNativeScrolling::sheet($screen['sheet'], "go('back')", fn () => $renderer->nodes($nodes, false));
+        } else {
+            $renderer->nodes($nodes);
+        }
         Collector::close();
 
         // Keep the bar outside the flexible content so short screens still
@@ -319,6 +324,9 @@ final class SuperNativeRenderer
 
     private function checkScreen(array $screen): void
     {
+        if (isset($screen['sheet'])) {
+            SuperNativeScrolling::checkSheet($screen['sheet']);
+        }
         $tabs = $screen['tabs'] ?? [];
         if (! is_array($tabs) || ! array_is_list($tabs) || count($tabs) > 5) {
             throw new InvalidArgumentException('Invalid preview tabs.');
@@ -446,6 +454,12 @@ final class SuperNativeRenderer
             if (! is_array($node) || ! is_array($input) || count($input) > 12 || ! is_string($input['class'] ?? '') || strlen($input['class'] ?? '') > 900) {
                 throw new InvalidArgumentException('Invalid preview attributes.');
             }
+            SuperNativeScrolling::checkNode($node);
+            foreach (['a11y-label' => 160, 'a11y-hint' => 240] as $attribute => $max) {
+                if (isset($input[$attribute]) && (! is_string($input[$attribute]) || mb_strlen($input[$attribute]) > $max)) {
+                    throw new InvalidArgumentException('Invalid accessibility text.');
+                }
+            }
             if (isset($node['project_image'])) {
                 if ($type !== 'column' || $children !== [] || isset($node['control']) || isset($node['drawing'])
                     || ! is_string($node['project_image']) || ! preg_match('~^'.self::PROJECT_FILE.'$~D', $node['project_image'])) {
@@ -466,6 +480,12 @@ final class SuperNativeRenderer
                     throw new InvalidArgumentException('Invalid control target.');
                 }
                 SuperNativeControls::check($node['control']);
+            }
+            if (array_key_exists('row_actions', $node)) {
+                SuperNativeRowActions::check($node, $this->checkDestination(...));
+            }
+            if (array_key_exists('motion', $node)) {
+                SuperNativeMotion::check($node, $this->checkDestination(...));
             }
             if (array_key_exists('gestures', $node)) {
                 $this->checkGestures($node);
@@ -704,13 +724,20 @@ final class SuperNativeRenderer
         return false;
     }
 
-    private function nodes(array $nodes, bool $root = true, bool $backdrop = false, ?SharedValue $drag = null): void
+    private function nodes(array $nodes, bool $root = true, bool $backdrop = false, ?SharedValue $drag = null, array $rowAttrs = []): void
     {
         foreach ($nodes as $index => $node) {
             if ($this->search !== '' && ($node['search_row'] ?? false) === true && ! $this->matchesSearch($node)) {
                 continue;
             }
             $kind = $node['type'];
+            if (isset($node['row_actions'])) {
+                $items = $node['row_actions'];
+                unset($node['row_actions']);
+                $this->gestures->rows->render($items, $kind === 'pressable', fn (array $attrs) => $this->nodes([$node], $root, $backdrop, $drag, $attrs));
+
+                continue;
+            }
             $control = $node['control'] ?? null;
             if (($control['kind'] ?? null) === 'choice') {
                 $node = $this->controls->choice($node);
@@ -721,10 +748,19 @@ final class SuperNativeRenderer
             if ($root) {
                 $class = preg_replace('/(?<!\S)h-full(?!\S)/', 'flex-1', $class);
             }
-            $attrs = ['class' => $class];
+            $attrs = ['class' => $class] + array_intersect_key($input, ['a11y-label' => true, 'a11y-hint' => true]);
+            $attrs += $rowAttrs;
             if ($drag) {
                 $attrs['translate-x'] = $drag;
                 $attrs['rotate'] = $drag->interpolate([-300, 300], [-15, 15]);
+            }
+            if (isset($node['row_key'])) {
+                $attrs['native-key'] = $node['row_key'];
+            }
+            if (isset($node['scrolling'])) {
+                $this->gestures->scrolling->render($node, $attrs, fn (array $children) => $this->nodes($children, false));
+
+                continue;
             }
             if ($gradient = self::gradient($class)) {
                 $attrs['gradient'] = $gradient;
@@ -762,8 +798,28 @@ final class SuperNativeRenderer
                 $kind = 'image';
                 $input['src'] = 'https://app.supernative.app/jump/assets/'.$node['project_image'];
             }
+            if (isset($node['motion']['drag'])) {
+                $axis = $node['motion']['drag']['axis'];
+                $attrs += $this->gestures->motion($node['motion']['drag']);
+                $inner = $node['children'][0];
+                $moving = ['class' => $this->classes($inner['attrs']['class'] ?? '')];
+                if ($axis !== 'swipe') {
+                    $moving['translate-'.$axis] = $attrs['pan-'.$axis];
+                }
+                Collector::open('gesture_area', $attrs);
+                Collector::open('column', $moving);
+                $this->nodes($inner['children'] ?? [], false);
+                Collector::close();
+                Collector::close();
+
+                continue;
+            }
+            $attrs += $node['motion'] ?? [];
             if (isset($node['gestures'])) {
                 $attrs += $this->gestures->attributes($node['gestures'], isset($node['to']));
+                if (isset($node['motion']['ref'])) {
+                    unset($attrs['morph']);
+                }
             }
             if (isset($attrs['_dragEnd'])) {
                 // Keep the outer card frame stationary and move its single content column.
@@ -785,6 +841,9 @@ final class SuperNativeRenderer
                 Collector::open($kind, $attrs);
                 $children = $node['children'] ?? [];
                 $last = $children[array_key_last($children)] ?? null;
+                if (($last['scrolling']['kind'] ?? null) === 'sheet_pane') {
+                    $last = $children[count($children) - 2] ?? null;
+                }
                 // NativeMarkup places the fixed background layers first, then
                 // a full-size scrolling foreground. Leave all other trees alone.
                 $layers = $root && $index === 0 && $kind === 'column'
@@ -810,6 +869,10 @@ final class SuperNativeRenderer
                     'fit' => in_array('object-contain', explode(' ', $class), true) ? 'contain' : 'cover',
                 ];
                 if (isset($attrs['zoom'])) {
+                    if (isset($node['motion']['ref'])) {
+                        $image['ref'] = $attrs['ref'];
+                        unset($attrs['ref']);
+                    }
                     Collector::open('gesture_area', $attrs);
                     Collector::leaf('image', $image + [
                         'class' => 'w-full h-full', 'scale' => $attrs['zoom'],

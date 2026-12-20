@@ -10,6 +10,7 @@ use App\Support\JumpCode;
 use App\Support\SuperNativeControls;
 use App\Support\SuperNativeGestures;
 use App\Support\SuperNativeLive;
+use App\Support\SuperNativeMotion;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
@@ -358,6 +359,7 @@ final class SuperNativePreview extends NativeComponent
             SuperNativeRenderer::validate($data);
             $this->acceptAuth($data);
             $this->updating = false;
+            $this->gestures?->scrolling->behindSheet();
             $this->snapshot = $data;
             $etag = $response->header('ETag');
             $this->etag = is_string($etag) && preg_match('/^"[a-f0-9]{64}"$/D', $etag) ? $etag : null;
@@ -430,6 +432,11 @@ final class SuperNativePreview extends NativeComponent
         parent::onBackPressed();
     }
 
+    public function previewSheet(string $revision, int $id): void
+    {
+        $this->gestures?->scrolling->change($revision, $id);
+    }
+
     public function go(string $destination): void
     {
         if (! $this->snapshot || time() >= $this->expires) {
@@ -453,6 +460,8 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
         $from = $this->current;
+        $outgoing = $this->currentScreen();
+        $outgoingFrame = $this->frame;
         $screens = array_column($this->snapshot['screens'], null, 'path');
         if ($destination === 'back') {
             $this->current = array_pop($this->history) ?? $this->snapshot['home'];
@@ -470,6 +479,14 @@ final class SuperNativePreview extends NativeComponent
             $this->updating = false;
             if ($this->snapshot['live'] ?? false) {
                 $this->loadLive();
+            }
+            if (! $this->updating && ! $this->readError && ! $this->needsAuth()) {
+                if (isset($this->currentScreen()['sheet']) && ! isset($outgoing['sheet']) && $destination !== 'back') {
+                    $this->gestures?->scrolling->behindSheet($from, $outgoingFrame);
+                } else {
+                    $this->gestures?->scrolling->behindSheet();
+                }
+                SuperNativeMotion::transition($outgoing, $this->currentScreen(), $destination === 'back');
             }
         }
     }
@@ -579,6 +596,25 @@ final class SuperNativePreview extends NativeComponent
     public function previewGesture(string $revision, int $id, string $event, float $x = 0, float $y = 0): void
     {
         $to = $this->gestures?->destination($revision, $id, $event, $x, $y);
+        if ($to !== null && ! $this->updating && ! $this->readError) {
+            $this->go($to);
+        }
+    }
+
+    public function previewRow(string $revision, int $id, string $event, int $index): void
+    {
+        if (! $this->snapshot || $this->expires <= time() || $this->needsAuth() || $this->updating || $this->liveOpen || $this->readError || $this->commentTarget) {
+            return;
+        }
+        $to = $this->gestures?->rows->event($revision, $id, $event, $index);
+        if ($to !== null) {
+            $this->go($to);
+        }
+    }
+
+    public function previewMotion(string $revision, int $id, string $direction = ''): void
+    {
+        $to = $this->gestures?->motionDestination($revision, $id, $direction);
         if ($to !== null && ! $this->updating && ! $this->readError) {
             $this->go($to);
         }
