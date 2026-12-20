@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use Illuminate\Support\Str;
 use Native\Mobile\Facades\Scanner;
 
 final class JumpCode
@@ -17,9 +18,18 @@ final class JumpCode
         $scanner->scan();
     }
 
-    /** @return array{ticket: string}|array{host: string, port: string}|null */
+    /** @return array{project: string}|array{ticket: string}|array{host: string, port: string}|null */
     public static function parse(string $data): ?array
     {
+        // A public MCP link identifies a project. Only the authenticated account
+        // API may turn that ID into a device ticket. Never treat web URLs as LAN codes.
+        if (preg_match('~^https?://~i', $data)) {
+            $prefix = CompanionApi::HOST.'/preview/';
+            $uuid = substr($data, strlen($prefix));
+
+            return str_starts_with($data, $prefix) && Str::isUuid($uuid) ? ['project' => $uuid] : null;
+        }
+
         // A malformed cloud QR must never be interpreted as a local server.
         if (str_starts_with(strtolower($data), 'jump://supernative')) {
             return preg_match('~^jump://supernative\?ticket=([a-zA-Z0-9]{64})$~D', $data, $match)

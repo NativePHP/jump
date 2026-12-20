@@ -26,6 +26,7 @@ class PatchShellCommand extends NativePluginHookCommand
     use PatchesIosBackdrops;
     use PatchesIosFonts;
     use PatchesIosSymbols;
+    use PatchesPreviewLinks;
 
     protected $signature = 'native:jump-client:patch-shell';
 
@@ -74,6 +75,7 @@ class PatchShellCommand extends NativePluginHookCommand
     public function handle(): int
     {
         if ($this->isIos()) {
+            $this->addIosPreviewDomain();
             $this->patchIosBackdrops();
             $this->patchIosFonts();
             $this->patchIosSymbols();
@@ -82,6 +84,7 @@ class PatchShellCommand extends NativePluginHookCommand
         }
 
         if ($this->isAndroid()) {
+            $this->addAndroidPreviewFilter();
             $this->patchAndroidFonts();
             $this->patchAndroidHome();
             $this->allowAndroidCleartext();

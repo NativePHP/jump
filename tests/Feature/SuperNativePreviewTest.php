@@ -433,6 +433,15 @@ function scanFromPreviewStatus(TestableComponent $screen): string
     return $scans[array_key_last($scans)]['params']['id'];
 }
 
+test('the ended preview scanner also accepts account based chat links', function () {
+    $screen = Native::visit('/supernative');
+    $id = scanFromPreviewStatus($screen);
+    $path = '/jump/preview/12345678-1234-4123-abcd-123456789012';
+    $screen->emitNative(CodeScanned::class, ['data' => 'https://app.supernative.app'.$path, 'format' => 'qr', 'id' => $id])
+        ->assertReplacedWith($path)->assertNativeNotCalled('JumpClient.Connect');
+    expect(app()->bound('jump.pending-supernative'))->toBeFalse();
+});
+
 test('rescanning replaces the expired screen and claims a fresh ticket exactly once', function (?string $platform) {
     $grant = fn (string $letter) => ['token' => str_repeat($letter, 64), 'expires_at' => now()->addMinutes(10)->toIso8601String()];
     Http::fake([

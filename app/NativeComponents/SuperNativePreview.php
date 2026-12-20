@@ -1075,6 +1075,12 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
 
+        if (isset($code['project'])) {
+            $this->replace('/jump/preview/'.$code['project']);
+
+            return;
+        }
+
         if (isset($code['ticket'])) {
             // Remount with fresh session state, keeping tickets out of URLs and Back history.
             app()->instance('jump.pending-supernative', $code['ticket']);

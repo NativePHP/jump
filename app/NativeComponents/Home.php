@@ -52,7 +52,9 @@ class Home extends NativeComponent
 
         $code = JumpCode::parse($data);
         $this->invalidCode = $code === null;
-        if (isset($code['ticket'])) {
+        if (isset($code['project'])) {
+            $this->navigate('/jump/preview/'.$code['project']);
+        } elseif (isset($code['ticket'])) {
             app()->instance('jump.pending-supernative', $code['ticket']);
             $this->navigate('/supernative');
         } elseif ($code) {

@@ -70,6 +70,9 @@ class Companion extends NativeComponent
 
         $uuid = $this->param('uuid');
         $this->target = is_string($uuid) && Str::isUuid($uuid) ? $uuid : null;
+        if ($uuid !== null && $this->target === null) {
+            $this->notice = 'This project link is invalid. Request a new link from SuperNative.';
+        }
         $this->review = $this->param('mode') === 'review';
         $this->refresh();
     }
@@ -81,11 +84,15 @@ class Companion extends NativeComponent
 
     private function attempt(callable $run): void
     {
+        $preview = $this->review ? null : $this->target;
         try {
             $run();
         } catch (Throwable $error) {
             if ($error->getCode() === 401) {
+                // Resume the requested preview after reauthentication, even if
+                // the previous token expired between the project and ticket calls.
                 $this->resetAccount();
+                $this->target = $preview;
             }
             $this->notice = get_class($error) === \RuntimeException::class
                 ? $error->getMessage() : 'Could not reach SuperNative. Check your connection and try again.';
@@ -122,7 +129,7 @@ class Companion extends NativeComponent
                     $this->review = false;
                     $this->reviewRelease();
                 } else {
-                    $this->preview();
+                    $this->openPreview();
                 }
             } elseif ($this->appInfo) {
                 $this->appInfo = Api::call('GET', '/apps/'.$this->appInfo['id']);
@@ -230,11 +237,14 @@ class Companion extends NativeComponent
         if (! $this->appInfo) {
             return;
         }
-        $this->attempt(function () use ($version) {
-            $result = Api::call('POST', '/apps/'.$this->appInfo['id'].'/preview', $version ? ['version' => $version] : []);
-            app()->instance('jump.pending-supernative', $result['ticket']);
-            $this->navigate('/supernative');
-        });
+        $this->attempt(fn () => $this->openPreview($version));
+    }
+
+    private function openPreview(int $version = 0): void
+    {
+        $result = Api::call('POST', '/apps/'.$this->appInfo['id'].'/preview', $version ? ['version' => $version] : []);
+        app()->instance('jump.pending-supernative', $result['ticket']);
+        $this->navigate('/supernative');
     }
 
     public function confirm(string $action): void
