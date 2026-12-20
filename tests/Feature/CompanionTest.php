@@ -73,5 +73,44 @@ test('tap from a closed app resolves a fresh device ticket and does not auto-app
     ]);
     Native::visit('/companion/'.$this->id);
     Http::assertSent(fn ($r) => $r->url() === CompanionApi::HOST.'/account/apps/'.$this->id.'/preview' && $r->hasHeader('Authorization', 'Bearer '.str_repeat('k', 64)));
-    Http::assertNotSent(fn ($r) => str_contains($r->url(),'/action'));
+    Http::assertNotSent(fn ($r) => str_contains($r->url(), '/action'));
+});
+
+test('the creator can dictate, review, and start a project by tapping the actual controls', function (string $os) {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    Native::fakeBridge()->respondTo('JumpClient.Dictate', ['state' => 'done', 'text' => 'Run a weekly club']);
+    Http::fake([
+        CompanionApi::HOST.'/account/apps' => Http::response(['id' => $this->id], 202),
+        CompanionApi::HOST.'/account/apps/'.$this->id => Http::response($this->appData),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    $screen = Native::visit('/companion', platform: $os)
+        ->assertDontSee('Notify me when previews are ready')
+        ->tap('Dictate')->assertSet('prompt', 'Run a weekly club')
+        ->tap('Create app')->assertSee('Review before starting');
+    Http::assertNotSent(fn ($r) => $r->method() === 'POST');
+    $screen->tap('Confirm')->assertSee('Open preview');
+    Http::assertSent(fn ($r) => $r->method() === 'POST' && $r['mode'] === 'auto' && $r['prompt'] === 'Run a weekly club' && $r['price'] === 5);
+})->with(['android', 'ios']);
+
+test('approval buttons act on the displayed request, even if the inbox order changes', function () {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    $id = (string) Str::uuid();
+    $this->session['requests'] = [['id' => $id, 'action' => 'edit', 'description' => 'Change roster']];
+    Http::fake([CompanionApi::HOST.'/account/requests/'.$id => Http::response(['declined' => true]),
+        CompanionApi::HOST.'/account*' => Http::response($this->session)]);
+    Native::visit('/companion')->tap('Decline');
+    Http::assertSent(fn ($r) => $r->url() === CompanionApi::HOST.'/account/requests/'.$id && $r['approve'] === false);
+});
+
+test('a release deep link only reviews the destination until explicitly confirmed', function () {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    Http::fake([
+        CompanionApi::HOST.'/account/apps/'.$this->id.'/action' => Http::response(['release' => [
+            'version' => '1.0', 'review' => str_repeat('d', 64), 'source' => 'saved', 'sample' => false, 'android' => null, 'ios' => null]]),
+        CompanionApi::HOST.'/account/apps/'.$this->id => Http::response($this->appData),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    Native::visit('/companion/review/'.$this->id)->tap('TestFlight')->assertSee('Review before starting')->tap('Cancel');
+    Http::assertNotSent(fn ($r) => ($r->data()['action'] ?? null) === 'release');
 });
