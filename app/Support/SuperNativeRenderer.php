@@ -7,6 +7,7 @@ namespace App\Support;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 use Native\Mobile\Edge\NativeElementCollector as Collector;
+use Native\Mobile\Edge\SharedValue;
 use Native\Mobile\Edge\TailwindParser;
 use Native\Mobile\Facades\Device;
 use Native\Mobile\Facades\System;
@@ -35,6 +36,10 @@ final class SuperNativeRenderer
     ];
 
     private SuperNativeControls $controls;
+
+    private SuperNativeGestures $gestures;
+
+    private string $search = '';
 
     private int $drawings = 0;
 
@@ -212,7 +217,7 @@ final class SuperNativeRenderer
     }
 
     /** Append to the current Blade render, preserving the shell's callback registry. */
-    public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true, array $values = []): void
+    public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true, array $values = [], ?SuperNativeGestures $gestures = null): void
     {
         $renderer = new self($data, $frame);
         if (($data['live'] ?? false) && ($frame?->screen['path'] ?? null) !== $path) {
@@ -221,6 +226,16 @@ final class SuperNativeRenderer
         $screen = $frame?->screen ?? $renderer->screens[$path] ?? throw new InvalidArgumentException('Missing preview screen.');
         $renderer->checkScreen($screen);
         $renderer->controls = new SuperNativeControls($screen, $values);
+        $renderer->gestures = $gestures ?? new SuperNativeGestures;
+        $revision = $renderer->controls->revision;
+        if (isset($screen['nodes'][0]['top_bar']['options']['search-placeholder'])) {
+            $renderer->search = $values[$revision]['bar-query'] ?? '';
+            if ($renderer->search !== '') {
+                // A filtered list has different gesture targets. Reject callbacks from earlier rows.
+                $revision = substr(hash('sha256', $revision.$renderer->search), 0, 16);
+            }
+        }
+        $renderer->gestures->begin($revision, $frame);
         $nodes = $screen['nodes'];
         // Only the first root row can represent system chrome. Replace its
         // v1 fallback in place, outside both the scroll view and content box.
@@ -332,12 +347,90 @@ final class SuperNativeRenderer
             self::text($action['label'] ?? null, 80);
             $this->checkDestination($action['to'] ?? null);
         }
+        $options = $bar['options'] ?? [];
+        if (! is_array($options)
+            || (isset($options['scroll-behavior']) && ! in_array($options['scroll-behavior'], ['collapse', 'pinned', 'enterAlways'], true))
+            || (isset($options['project_logo']) && (! is_string($options['project_logo']) || ! preg_match('~^'.self::PROJECT_FILE.'$~D', $options['project_logo'])))) {
+            throw new InvalidArgumentException('Invalid title bar options.');
+        }
+        foreach (['background-color', 'text-color'] as $color) {
+            if (isset($options[$color]) && (! is_string($options[$color]) || ! preg_match('/^#[a-f0-9]{6}$/iD', $options[$color]))) {
+                throw new InvalidArgumentException('Invalid title bar color.');
+            }
+        }
+        foreach (['elevation' => 24, 'search-debounce-ms' => 2000] as $key => $max) {
+            if (isset($options[$key]) && (! is_int($options[$key]) || $options[$key] < 0 || $options[$key] > $max)) {
+                throw new InvalidArgumentException('Invalid bar setting.');
+            }
+        }
+        self::text($options['search-placeholder'] ?? '', 120);
+        self::checkBarImage($options['logo'] ?? null);
+        $this->checkActions($options['actions'] ?? $bar['actions']);
+    }
+
+    private static function checkBarImage(mixed $image): void
+    {
+        if ($image !== null && (! is_string($image) || strlen($image) > 1024 || ! preg_match(self::IMAGE, $image))) {
+            throw new InvalidArgumentException('Invalid title bar image.');
+        }
+    }
+
+    private function checkActions(mixed $actions, bool $menu = false): void
+    {
+        if (! is_array($actions) || ! array_is_list($actions) || count($actions) > ($menu ? 12 : 8)) {
+            throw new InvalidArgumentException('Invalid preview actions.');
+        }
+        foreach ($actions as $action) {
+            if ($menu && $action === ['divider' => true]) {
+                continue;
+            }
+            self::text($action['label'] ?? null, 80);
+            self::checkBarImage($action['image'] ?? null);
+            if (isset($action['items'])) {
+                if ($menu || isset($action['to']) || empty($action['items'])) {
+                    throw new InvalidArgumentException('Invalid preview menu.');
+                }
+                $this->checkActions($action['items'], true);
+            } elseif (($action['disabled'] ?? null) !== true) {
+                $this->checkDestination($action['to'] ?? null);
+            }
+        }
     }
 
     private function checkDestination(mixed $to): void
     {
         if (! is_string($to) || ($to !== 'back' && ! isset($this->screens[$to]) && ! isset($this->destinations[$to]))) {
             throw new InvalidArgumentException('Invalid preview destination.');
+        }
+    }
+
+    private function checkGestures(array $node): void
+    {
+        $gestures = $node['gestures'];
+        $type = $node['type'] ?? null;
+        $image = $type === 'image' || isset($node['project_image']);
+        if (! is_array($gestures) || ! $gestures || count($gestures) > 5
+            || ! in_array($type, ['row', 'column', 'pressable', 'text', 'icon', 'image'], true)
+            || isset($node['control']) || isset($node['project_media']) || isset($node['drawing']) || isset($node['top_bar'])) {
+            throw new InvalidArgumentException('Invalid preview gestures.');
+        }
+        foreach ($gestures as $name => $target) {
+            if ($name === 'zoom' || ($name === 'double_tap' && $target === 'zoom')) {
+                if (! $image || ($name === 'zoom' && $target !== true)) {
+                    throw new InvalidArgumentException('Invalid preview zoom.');
+                }
+
+                continue;
+            }
+            if ($name === 'swipe_left' || $name === 'swipe_right') {
+                if ($type !== 'column' || $image || ! is_array($node['children'] ?? null)
+                    || count($node['children']) !== 1 || ($node['children'][0]['type'] ?? null) !== 'column') {
+                    throw new InvalidArgumentException('Invalid preview card.');
+                }
+            } elseif ($name !== 'double_tap' && $name !== 'long_press') {
+                throw new InvalidArgumentException('Invalid preview gesture.');
+            }
+            $this->checkDestination($target);
         }
     }
 
@@ -350,7 +443,7 @@ final class SuperNativeRenderer
             $type = $node['type'] ?? '';
             $input = $node['attrs'] ?? [];
             $children = $node['children'] ?? [];
-            if (! is_array($input) || count($input) > 12 || ! is_string($input['class'] ?? '') || strlen($input['class'] ?? '') > 900) {
+            if (! is_array($node) || ! is_array($input) || count($input) > 12 || ! is_string($input['class'] ?? '') || strlen($input['class'] ?? '') > 900) {
                 throw new InvalidArgumentException('Invalid preview attributes.');
             }
             if (isset($node['project_image'])) {
@@ -374,7 +467,10 @@ final class SuperNativeRenderer
                 }
                 SuperNativeControls::check($node['control']);
             }
-            if ($type === 'pressable') {
+            if (array_key_exists('gestures', $node)) {
+                $this->checkGestures($node);
+            }
+            if ($type === 'pressable' || (isset($node['to']) && ($type === 'image' || isset($node['project_image'])))) {
                 $this->checkDestination($node['to'] ?? null);
             }
             if (in_array($type, self::CONTAINERS, true)) {
@@ -594,9 +690,26 @@ final class SuperNativeRenderer
         Collector::leaf($type, $attrs + ['value' => $value]);
     }
 
-    private function nodes(array $nodes, bool $root = true, bool $backdrop = false): void
+    private function matchesSearch(array $node): bool
+    {
+        if ($node['type'] === 'text' && mb_stripos($this->displayText($node['attrs'] ?? [], 'text'), $this->search) !== false) {
+            return true;
+        }
+        foreach ($node['children'] ?? [] as $child) {
+            if ($this->matchesSearch($child)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function nodes(array $nodes, bool $root = true, bool $backdrop = false, ?SharedValue $drag = null): void
     {
         foreach ($nodes as $index => $node) {
+            if ($this->search !== '' && ($node['search_row'] ?? false) === true && ! $this->matchesSearch($node)) {
+                continue;
+            }
             $kind = $node['type'];
             $control = $node['control'] ?? null;
             if (($control['kind'] ?? null) === 'choice') {
@@ -609,6 +722,10 @@ final class SuperNativeRenderer
                 $class = preg_replace('/(?<!\S)h-full(?!\S)/', 'flex-1', $class);
             }
             $attrs = ['class' => $class];
+            if ($drag) {
+                $attrs['translate-x'] = $drag;
+                $attrs['rotate'] = $drag->interpolate([-300, 300], [-15, 15]);
+            }
             if ($gradient = self::gradient($class)) {
                 $attrs['gradient'] = $gradient;
             }
@@ -645,6 +762,17 @@ final class SuperNativeRenderer
                 $kind = 'image';
                 $input['src'] = 'https://app.supernative.app/jump/assets/'.$node['project_image'];
             }
+            if (isset($node['gestures'])) {
+                $attrs += $this->gestures->attributes($node['gestures'], isset($node['to']));
+            }
+            if (isset($attrs['_dragEnd'])) {
+                // Keep the outer card frame stationary and move its single content column.
+                Collector::open('gesture_area', $attrs);
+                $this->nodes($node['children'], false, false, $attrs['pan-x']);
+                Collector::close();
+
+                continue;
+            }
             if (in_array($kind, self::CONTAINERS, true)) {
                 if ($kind === 'scroll_view' && ($input['horizontal'] ?? null) === true) {
                     $attrs['horizontal'] = true;
@@ -674,8 +802,24 @@ final class SuperNativeRenderer
                     $attrs['font'] = $input['font'];
                 }
             } elseif ($kind === 'image') {
-                $attrs['src'] = $input['src'] === 'jump:portrait' ? $this->portraitPath : $input['src'];
-                $attrs['fit'] = in_array('object-contain', explode(' ', $class), true) ? 'contain' : 'cover';
+                if (isset($node['to'])) {
+                    $attrs['_press'] = "go('{$node['to']}')";
+                }
+                $image = [
+                    'src' => $input['src'] === 'jump:portrait' ? $this->portraitPath : $input['src'],
+                    'fit' => in_array('object-contain', explode(' ', $class), true) ? 'contain' : 'cover',
+                ];
+                if (isset($attrs['zoom'])) {
+                    Collector::open('gesture_area', $attrs);
+                    Collector::leaf('image', $image + [
+                        'class' => 'w-full h-full', 'scale' => $attrs['zoom'],
+                        'translate-x' => $attrs['pan-x'], 'translate-y' => $attrs['pan-y'],
+                    ]);
+                    Collector::close();
+
+                    continue;
+                }
+                $attrs += $image;
             } elseif ($kind === 'icon') {
                 foreach (['name', 'ios', 'android'] as $key) {
                     if ($icon = self::icon($input[$key] ?? null)) {
@@ -713,20 +857,68 @@ final class SuperNativeRenderer
             $attrs['background-color'] = $header[$mode] ?? $this->colors[$mode]['background'] ?? $this->colors['light']['background'] ?? null;
         }
 
+        $options = $bar['options'] ?? [];
+        foreach (['scroll-behavior', 'background-color', 'text-color', 'elevation', 'search-placeholder', 'search-debounce-ms'] as $key) {
+            if (isset($options[$key])) {
+                $attrs[$key] = $options[$key];
+            }
+        }
+        if (($options['custom'] ?? false) === true) {
+            $attrs['custom'] = true;
+        }
+        if (($options['automatic'] ?? false) === true) {
+            $attrs['display-mode'] = 'automatic';
+        }
+        if (isset($attrs['search-placeholder'])) {
+            $attrs['search-on-query'] = "searchPreview('{$this->controls->revision}')";
+        }
         Collector::open('top_bar', $attrs);
-        foreach ($bar['actions'] as $index => $action) {
-            // Never accept a callback, external URL or native event from a snapshot.
-            Collector::leaf('top_bar_action', [
-                'id' => 'sn-action-'.$index,
-                'ref' => 'sn-action-'.$index,
+        $logo = isset($options['project_logo']) ? 'https://app.supernative.app/jump/assets/'.$options['project_logo'] : ($options['logo'] ?? null);
+        if ($logo !== null) {
+            Collector::open('top_bar_title', []);
+            Collector::leaf('image', ['src' => $logo, 'class' => 'w-[112] h-[24]', 'fit' => 'contain']);
+            Collector::close();
+        }
+        $this->actions($options['actions'] ?? $bar['actions']);
+        Collector::close();
+    }
+
+    private function actions(array $actions, string $prefix = 'sn-action-'): void
+    {
+        foreach ($actions as $index => $action) {
+            $id = $prefix.$index;
+            if ($action === ['divider' => true]) {
+                Collector::leaf('top_bar_action', ['id' => $id, 'divider' => true]);
+
+                continue;
+            }
+            $props = [
+                'id' => $id, 'ref' => $id,
                 'label' => $action['label'],
                 'icon' => self::icon($action['icon'] ?? null),
                 'ios-icon' => self::icon($action['ios'] ?? null),
                 'android-icon' => self::icon($action['icon'] ?? null),
-                '_press' => "go('{$action['to']}')",
-            ]);
+            ];
+            foreach (['disabled', 'destructive', 'show-label'] as $flag) {
+                if (($action[$flag] ?? false) === true) {
+                    $props[$flag] = true;
+                }
+            }
+            if (isset($action['image'])) {
+                $props['image'] = $action['image'];
+            }
+            if (isset($action['items'])) {
+                Collector::open('top_bar_action', $props);
+                $this->actions($action['items'], $id.'-');
+                Collector::close();
+            } else {
+                // Never accept a callback or external destination from a snapshot.
+                if (! isset($props['disabled'])) {
+                    $props['_press'] = "go('{$action['to']}')";
+                }
+                Collector::leaf('top_bar_action', $props);
+            }
         }
-        Collector::close();
     }
 
     public static function tabId(string $path): string

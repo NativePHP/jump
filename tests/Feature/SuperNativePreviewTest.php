@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\SuperNativeControls;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -237,6 +238,32 @@ it('uses the live title and routes a native bar action only to the preview graph
     expect(liveJumpRequests('action'))->toBeEmpty();
 });
 
+it('renders enhanced title actions and filters only the active screen’s searchable rows', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $bar = jumpNavigationBar('Events', false);
+    $bar['top_bar']['options'] = [
+        'automatic' => true, 'scroll-behavior' => 'enterAlways', 'background-color' => '#009988', 'text-color' => '#ffffff',
+        'search-placeholder' => 'Find an event', 'search-debounce-ms' => 0,
+        'actions' => [
+            ['label' => 'Details', 'to' => '/s2', 'show-label' => true],
+            ['label' => 'Options', 'icon' => 'more_horiz', 'items' => [
+                ['label' => 'See event', 'to' => '/s2'], ['divider' => true], ['label' => 'Remove', 'disabled' => true, 'destructive' => true],
+            ]],
+        ],
+    ];
+    array_unshift($snapshot['screens'][0]['nodes'], $bar);
+    foreach (['Morning swim', 'Saturday hike'] as $text) {
+        $snapshot['screens'][0]['nodes'][] = ['type' => 'text', 'search_row' => true, 'attrs' => compact('text')];
+    }
+    $revision = (new SuperNativeControls($snapshot['screens'][0]))->revision;
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    $preview->assertNavTitle('Events')->assertNavAction('sn-action-0')->assertNavAction('sn-action-1')
+        ->call('searchPreview', 'stale', 'swim')->assertSee('Saturday hike')
+        ->call('searchPreview', $revision, 'Swim')->assertSee('Morning swim')->assertDontSee('Saturday hike')->assertSee('Upcoming events')
+        ->call('searchPreview', $revision, '')->assertSee('Saturday hike')
+        ->tap('sn-action-0')->assertSee('Return to list');
+})->with(['ios', 'android']);
+
 it('rejects unsafe toolbar data before replacing the preview', function (array $changes) {
     $snapshot = jumpPreviewSnapshot();
     $row = jumpNavigationBar('Detail');
@@ -250,6 +277,10 @@ it('rejects unsafe toolbar data before replacing the preview', function (array $
     'oversize' => [['title' => str_repeat('a', 2001)]],
     'unsupported mode' => [['display_mode' => 'custom']],
     'invalid back' => [['back' => 'true']],
+    'untrusted logo' => [['options' => ['logo' => 'https://example.org/test.png']]],
+    'project file traversal' => [['options' => ['project_logo' => '../secrets']]],
+    'menu callback injection' => [['options' => ['actions' => [['label' => 'Menu', 'items' => [['label' => 'Exit', 'to' => "back');leavePreview('"]]]]]]],
+    'nested menu' => [['options' => ['actions' => [['label' => 'More', 'items' => [['label' => 'Menu', 'items' => [['label' => 'X', 'to' => 'back']]]]]]]]],
 ])->throws(InvalidArgumentException::class);
 
 function liveJumpRequests(string $endpoint = 'action'): array
@@ -1194,3 +1225,100 @@ it('plays library files on tap only and stops preview audio before leaving', fun
     $preview->tap('preview-1')->tap('preview-2')->tap('preview-3')->tap('preview-4')
         ->tap('preview-5')->tap('preview-1')->call('leavePreview');
 })->with(['ios', 'android']);
+
+it('dispatches native tap gestures from the same button and follows edits after a poll', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][1]['gestures'] = ['double_tap' => '/s2', 'long_press' => '/s2'];
+    $changed = $snapshot;
+    $changed['screens'][0]['nodes'][1]['gestures']['long_press'] = 'back';
+    $preview = liveJumpPreview(null, frames: Http::sequence()->push($snapshot)->push($changed), platform: $platform);
+    $preview->fireEvent('preview-gesture-1', TestableComponent::EVENT_PRESS, [], ['on_double_tap'])
+        ->assertSee('Morning swim')->tap('Return to list')
+        ->longPress('preview-gesture-1')->assertSee('Morning swim')->tap('Return to list')
+        ->tap('View event')->assertSee('Morning swim')->tap('Return to list')
+        ->firePoll('refreshPreview')
+        ->longPress('preview-gesture-1')->assertSee('Upcoming events');
+})->with(['ios', 'android']);
+
+it('leaves a double-tapped zoomable image on screen and still follows a single tap', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][] = [
+        'type' => 'image', 'to' => '/s2', 'attrs' => ['src' => 'https://images.unsplash.com/flowers'],
+        'gestures' => ['double_tap' => 'zoom', 'zoom' => true],
+    ];
+    liveJumpPreview(null, frames: Http::response($snapshot))
+        ->fireEvent('preview-gesture-1', TestableComponent::EVENT_PRESS, [], ['on_double_tap'])
+        ->assertSee('Upcoming events')->tap('preview-gesture-1')->assertSee('Morning swim');
+});
+
+it('preserves gesture bindings across unchanged polls and re-centres only the released card', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][] = [
+        'type' => 'column', 'attrs' => ['class' => 'absolute top-0 w-full h-60'],
+        'gestures' => ['swipe_right' => '/s2'],
+        'children' => [['type' => 'column', 'attrs' => ['class' => 'w-full h-full'], 'children' => [[
+            'type' => 'image', 'attrs' => ['src' => 'https://images.unsplash.com/flowers', 'class' => 'w-full h-full'],
+            'gestures' => ['double_tap' => 'zoom'],
+        ]]]],
+    ];
+    $preview = liveJumpPreview(null, frames: Http::sequence()->push($snapshot)->push('', 304), platform: $platform);
+    $binding = static function (TestableComponent $preview, string $key): int {
+        $value = null;
+        $preview->assertElement('gesture_area', static function ($node) use ($key, &$value) {
+            return isset($node['props'][$key]) && ($value = $node['props'][$key]);
+        });
+
+        return $value;
+    };
+    $drag = $binding($preview, 'pan-x-id');
+    $zoom = $binding($preview, 'pinch-id');
+    $preview->assertElement('column', fn ($node) => ($node['props']['translate-x_sv'] ?? null) === '__sv:'.$drag
+        && $node['props']['rotate_sv'] === '__sv:'.$drag.'|interp:-300,300:-15,15')->firePoll('refreshPreview');
+    expect($binding($preview, 'pan-x-id'))->toBe($drag)
+        ->and($binding($preview, 'pinch-id'))->toBe($zoom);
+    $preview->dragEnd('preview-gesture-1', 71.9)->assertSee('Upcoming events')
+        ->dragEnd('preview-gesture-1', 90, -90)->assertSee('Upcoming events')
+        ->dragEnd('preview-gesture-1', 100, 101)->assertSee('Upcoming events')
+        ->dragEnd('preview-gesture-1', -100)->assertSee('Upcoming events');
+    expect($binding($preview, 'pan-x-id'))->not->toBe($drag)
+        ->and($binding($preview, 'pinch-id'))->toBe($zoom);
+    $preview->dragEnd('preview-gesture-1', 72, -30)->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('routes live gestures only to the active screen’s review and never writes automatically', function () {
+    $frame = liveJumpScreen();
+    $frame['screen']['nodes'][] = [
+        'type' => 'column', 'children' => [['type' => 'column']],
+        'gestures' => ['swipe_left' => 'action:24', 'swipe_right' => 'action:23'],
+    ];
+    $frame['screen']['nodes'][0]['gestures'] = ['long_press' => 'action:23', 'double_tap' => 'action:24'];
+    $preview = liveJumpPreview(Http::response($frame));
+    $preview->dragEnd('preview-gesture-2', -72)->assertSee('This will delete real data in the app.')
+        ->tap('Cancel')->dragEnd('preview-gesture-2', 100)->assertSee('Review changes')
+        ->dismissSheet('closeLive')->longPress('preview-gesture-1')->assertSee('Review changes')
+        ->dismissSheet('closeLive')->fireEvent('preview-gesture-1', TestableComponent::EVENT_PRESS, [], ['on_double_tap'])
+        ->assertSee('This will delete real data in the app.');
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+});
+
+it('rejects undeclared live gesture actions', function () {
+    $frame = liveJumpScreen();
+    $frame['screen']['nodes'][0]['gestures'] = ['double_tap' => 'action:99'];
+    liveJumpPreview(Http::response($frame))->assertSee('Live data unavailable')->assertDontSee('Current events');
+});
+
+it('ignores stale gesture callbacks when only a live action revision changes', function () {
+    $frame = liveJumpScreen();
+    $frame['screen']['nodes'][0]['gestures'] = ['long_press' => 'action:24'];
+    $updated = $frame;
+    $updated['actions'][1]['revision'] = hash('sha256', 'different record');
+    $preview = liveJumpPreview(Http::sequence()->push($frame)->push($updated));
+    $old = null;
+    $preview->assertElement('text', static function ($node) use (&$old) {
+        return ($node['ref'] ?? null) === 'preview-gesture-1' && ($old = $node['on_long_press']);
+    })->call('refreshLive')
+        ->fireEvent('preview-gesture-1', TestableComponent::EVENT_LONG_PRESS, ['callback_id' => $old])
+        ->assertDontSee('This will delete real data in the app.')
+        ->longPress('preview-gesture-1')->assertSee('This will delete real data in the app.');
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+});

@@ -8,6 +8,7 @@ use App\NativeComponents\Concerns\HandlesSuperNativeAuth;
 use App\NativeComponents\Concerns\HandlesSuperNativePhoto;
 use App\Support\JumpCode;
 use App\Support\SuperNativeControls;
+use App\Support\SuperNativeGestures;
 use App\Support\SuperNativeLive;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\ConnectionException;
@@ -48,6 +49,8 @@ final class SuperNativePreview extends NativeComponent
     private ?array $snapshot = null;
 
     private array $previewValues = [];
+
+    private ?SuperNativeGestures $gestures = null;
 
     private bool $previewAudio = false;
 
@@ -572,6 +575,15 @@ final class SuperNativePreview extends NativeComponent
         $this->updatePreviewControl($revision, $id, null, true);
     }
 
+    /** Go through the same navigation and live review flow as tapping a button. */
+    public function previewGesture(string $revision, int $id, string $event, float $x = 0, float $y = 0): void
+    {
+        $to = $this->gestures?->destination($revision, $id, $event, $x, $y);
+        if ($to !== null && ! $this->updating && ! $this->readError) {
+            $this->go($to);
+        }
+    }
+
     /** Only a deliberate tap on the current validated frame can start playback. */
     public function pressMedia(string $revision, int $id): void
     {
@@ -615,6 +627,22 @@ final class SuperNativePreview extends NativeComponent
         if ($this->previewAudio) {
             $this->previewAudio = false;
             MediaPlayer::stop();
+        }
+    }
+
+    public function searchPreview(string $revision, string $query): void
+    {
+        if (! $this->snapshot || $this->expires <= time() || $this->needsAuth() || $this->updating ||
+            $this->liveOpen || $this->readError || $this->commentTarget || ! ($page = $this->currentScreen())) {
+            return;
+        }
+        if (! isset($page['nodes'][0]['top_bar']['options']['search-placeholder']) ||
+            (new SuperNativeControls($page))->revision !== $revision) {
+            return;
+        }
+        $this->previewValues[$revision]['bar-query'] = mb_substr(trim($query), 0, 200);
+        if (count($this->previewValues) > 30) {
+            array_shift($this->previewValues);
         }
     }
 
@@ -927,6 +955,7 @@ final class SuperNativePreview extends NativeComponent
     {
         $this->stopPreviewAudio();
         $this->previewValues = [];
+        $this->gestures = null;
         $this->toolsOpen = false;
         $this->notifiedEdit = null;
         $this->pendingEdits = [];
@@ -1024,6 +1053,7 @@ final class SuperNativePreview extends NativeComponent
             ...$this->authView(),
             'photoPath' => $this->photoPath, 'photoBusy' => $this->photoBusy(),
             'data' => $this->snapshot, 'path' => $this->current, 'previewValues' => $this->previewValues,
+            'previewGestures' => $this->gestures ??= new SuperNativeGestures,
             'updating' => $this->updating, 'screenName' => $this->screenName(), 'sendingComment' => $this->sendingComment,
             'message' => $this->message, 'canGoBack' => (bool) $this->history,
             'commentTarget' => $this->commentTarget, 'hasScreenshot' => $this->screenshot !== null,
