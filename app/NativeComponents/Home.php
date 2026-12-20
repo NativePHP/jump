@@ -31,6 +31,11 @@ class Home extends NativeComponent
         $this->startDiscovery();
     }
 
+    public function myApps(): void
+    {
+        $this->navigate('/companion');
+    }
+
     public function scan(): void
     {
         $this->invalidCode = false;

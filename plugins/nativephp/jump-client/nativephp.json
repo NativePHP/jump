@@ -2,6 +2,12 @@
     "namespace": "JumpClient",
     "bridge_functions": [
         {
+            "name": "JumpClient.Dictate",
+            "android": "com.nativephp.jumpclient.JumpClientFunctions.Dictate",
+            "ios": "JumpClientFunctions.Dictate",
+            "description": "User-initiated speech input for the local SuperNative project editor"
+        },
+        {
             "name": "JumpClient.Connect",
             "android": "com.nativephp.jumpclient.JumpClientFunctions.Connect",
             "ios": "JumpClientFunctions.Connect",
@@ -31,6 +37,10 @@
     },
     "ios": {
         "min_version": "18.2",
+        "info_plist": {
+            "NSSpeechRecognitionUsageDescription": "Dictate an app idea or feedback to Jump.",
+            "NSMicrophoneUsageDescription": "Listen while you dictate an app idea or feedback."
+        },
         "init_function": "jumpClientPluginInit"
     },
     "hooks": {

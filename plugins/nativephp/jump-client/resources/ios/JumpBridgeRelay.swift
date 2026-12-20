@@ -278,6 +278,11 @@ class JumpBridgeRelay: NSObject, ObservableObject {
     private func handleBridgeCall(_ json: [String: Any]) {
         guard let requestId = json["id"] as? String,
               let method = json["method"] as? String else { return }
+        if method == "JumpClient.Dictate" || method.hasPrefix("PushNotification.") ||
+            (method.hasPrefix("SecureStorage.") && ((json["params"] as? [String: Any])?["key"] as? String ?? "").hasPrefix("jump.companion.")) {
+            sendResponse(requestId: requestId, result: nil, error: "Local only")
+            return
+        }
         // The preview feedback image is exclusively for the embedded app.
         // Never forward a capture call from a LAN server to the registry.
         guard method != "JumpClient.CapturePreview" else {

@@ -1,0 +1,369 @@
+<?php
+
+namespace App\NativeComponents;
+
+use App\Support\CompanionApi as Api;
+use Illuminate\Support\Str;
+use Illuminate\View\View;
+use Native\Mobile\Attributes\On;
+use Native\Mobile\Attributes\Poll;
+use Native\Mobile\Edge\NativeComponent;
+use Native\Mobile\Events\PushNotification\TokenGenerated;
+use Native\Mobile\Facades\Browser;
+use Native\Mobile\Facades\PushNotifications;
+use Throwable;
+
+class Companion extends NativeComponent
+{
+    protected bool $hidesNavBar = true;
+
+    public string $prompt = '';
+
+    public bool $guided = false;
+
+    private ?array $account = null;
+
+    private ?array $appInfo = null;
+
+    private ?array $release = null;
+
+    private ?string $code = null;
+
+    private ?string $notice = null;
+
+    private ?string $pending = null;
+
+    private ?string $target = null;
+
+    private bool $review = false;
+
+    private bool $enrolling = false;
+
+    private int $lastRefresh = 0;
+
+    private int $page = 1;
+
+    private ?string $requestId = null;
+
+    private ?string $idea = null;
+
+    private ?string $voiceId = null;
+
+    private ?string $pushHash = null;
+
+    public function mount(): void
+    {
+        $uuid = $this->param('uuid');
+        $this->target = is_string($uuid) && Str::isUuid($uuid) ? $uuid : null;
+        $this->review = $this->param('mode') === 'review';
+        $this->refresh();
+    }
+
+    public function onResume(): void
+    {
+        $this->refresh();
+    }
+
+    private function attempt(callable $run): void
+    {
+        try {
+            $run();
+        } catch (Throwable $error) {
+            if ($error->getCode() === 401) {
+                $this->resetAccount();
+            }
+            $this->notice = get_class($error) === \RuntimeException::class
+                ? $error->getMessage() : 'Could not reach SuperNative. Check your connection and try again.';
+        }
+    }
+
+    private function resetAccount(): void
+    {
+        $this->account = $this->appInfo = $this->release = $this->pending = $this->target = $this->code = $this->pushHash = null;
+        $this->page = 1;
+        $this->prompt = '';
+        $this->enrolling = false;
+        $this->cancelVoice();
+    }
+
+    public function refresh(): void
+    {
+        $this->lastRefresh = time();
+        $this->attempt(function () {
+            $account = Api::account($this->page);
+            if (! $account) {
+                $code = Api::pending()['code'] ?? null;
+                if ($this->account) {
+                    $this->resetAccount();
+                }
+                if ($this->code && ! $code) {
+                    $this->notice = 'Your code expired. Get another to sign in.';
+                }
+                $this->code = $code;
+
+                return;
+            }
+            $this->code = null;
+            $this->account = $account;
+            if ($this->target) {
+                $uuid = $this->target;
+                $this->target = null;
+                $this->appInfo = Api::call('GET', '/apps/'.$uuid);
+                if ($this->review) {
+                    $this->review = false;
+                    $this->reviewRelease();
+                } else {
+                    $this->preview();
+                }
+            } elseif ($this->appInfo) {
+                $this->appInfo = Api::call('GET', '/apps/'.$this->appInfo['id']);
+            }
+            if (($account['alerts'] || $this->enrolling) && config('nativephp.jump_push') && ($token = PushNotifications::getToken())) {
+                $this->syncToken($token);
+            }
+        });
+    }
+
+    #[Poll(1000)]
+    public function tick(): void
+    {
+        if ($this->voiceId) {
+            $this->readVoice();
+
+            return;
+        }
+        if ($this->pending || $this->release) {
+            return;
+        }
+        $busy = $this->appInfo && (in_array($this->appInfo['status'], ['planning', 'generating']) || $this->appInfo['build'] === 'shipping');
+        if (($this->code || $this->account) && time() - $this->lastRefresh >= ($this->code ? 6 : ($busy ? 5 : 25))) {
+            $this->refresh();
+        }
+    }
+
+    public function startLogin(): void
+    {
+        $this->attempt(function () {
+            $this->notice = null;
+            $this->code = Api::start();
+        });
+    }
+
+    public function browser(): void
+    {
+        Browser::open(Api::HOST.'/connect');
+    }
+
+    public function signOut(): void
+    {
+        $this->attempt(function () {
+            Api::logout();
+            $this->resetAccount();
+            $this->notice = 'Signed out of this phone.';
+        });
+    }
+
+    public function notifications(): void
+    {
+        $this->attempt(function () {
+            if ($this->account['alerts']) {
+                $this->enrolling = false;
+                Api::call('PUT', '/notifications', ['token' => null]);
+                $this->account['alerts'] = false;
+
+                return;
+            }
+            $this->enrolling = true;
+            $this->notice = 'Allow notifications in phone settings to get preview alerts.';
+            PushNotifications::enroll()->id('jump-companion');
+            if ($token = PushNotifications::getToken()) {
+                $this->syncToken($token);
+            }
+        });
+    }
+
+    #[On(TokenGenerated::class)]
+    public function syncToken(string $token, ?string $id = null): void
+    {
+        if (! $this->account || ! ($this->account['alerts'] || $this->enrolling) || strlen($token) < 16
+            || ! in_array(PushNotifications::checkPermission(), ['granted', 'provisional', 'ephemeral'], true)) {
+            return;
+        }
+        $this->attempt(function () use ($token) {
+            $hash = hash('sha256', $token);
+            if ($this->account['alerts'] && $this->pushHash === $hash) {
+                return;
+            }
+            Api::call('PUT', '/notifications', ['token' => $token]);
+            $this->pushHash = $hash;
+            $this->account['alerts'] = true;
+            $this->enrolling = false;
+            $this->notice = 'Preview notifications are on.';
+        });
+    }
+
+    public function openApp(string $id): void
+    {
+        if (Str::isUuid($id)) {
+            $this->attempt(function () use ($id) {
+                $this->appInfo = Api::call('GET', '/apps/'.$id);
+                $this->notice = $this->pending = null;
+                $this->prompt = '';
+            });
+        }
+    }
+
+    public function nextPage(int $delta): void
+    {
+        $this->page = max(1, $this->page + ($delta > 0 ? 1 : -1));
+        $this->refresh();
+    }
+
+    public function preview(int $version = 0): void
+    {
+        if (! $this->appInfo) {
+            return;
+        }
+        $this->attempt(function () use ($version) {
+            $result = Api::call('POST', '/apps/'.$this->appInfo['id'].'/preview', $version ? ['version' => $version] : []);
+            app()->instance('jump.pending-supernative', $result['ticket']);
+            $this->navigate('/supernative');
+        });
+    }
+
+    public function confirm(string $action): void
+    {
+        $this->notice = null;
+        $this->pending = $action;
+    }
+
+    public function cancel(): void
+    {
+        $this->pending = $this->release = null;
+    }
+
+    public function submit(): void
+    {
+        $action = $this->pending;
+        if (! $action) {
+            return;
+        }
+        $this->pending = null;
+        $this->attempt(function () use ($action) {
+            if ($action === 'idea') {
+                $prompt = trim($this->prompt);
+                if ($this->idea !== $prompt) {
+                    $this->requestId = (string) Str::uuid();
+                    $this->idea = $prompt;
+                }
+                $result = Api::call('POST', '/apps', ['prompt' => $prompt, 'price' => $this->account['price'],
+                    'request_id' => $this->requestId, 'mode' => $this->guided ? 'guided' : 'auto']);
+                $this->idea = null;
+            } else {
+                $fields = match ($action) {
+                    'edit' => ['prompt' => trim($this->prompt)],
+                    'approve_plan' => ['version' => $this->appInfo['plan']['version']],
+                    'build' => ['cost' => $this->appInfo['cost']],
+                    'ios','android' => ['platform' => $action, 'review' => $this->release['review']],
+                    'grow' => [],
+                };
+                $result = $this->action(in_array($action, ['ios', 'android']) ? 'release' : $action, $fields);
+            }
+            $this->release = null;
+            $this->prompt = '';
+            $this->afterAction($result);
+        });
+    }
+
+    private function action(string $name, array $fields = []): array
+    {
+        return Api::call('POST', '/apps/'.$this->appInfo['id'].'/action', ['action' => $name] + $fields);
+    }
+
+    public function reviewRelease(): void
+    {
+        $this->attempt(function () {
+            $this->release = $this->action('review_release')['release'];
+        });
+    }
+
+    public function decide(string $id, int $accept): void
+    {
+        if (Str::isUuid($id)) {
+            $this->attempt(fn () => $this->afterAction(Api::call('POST', '/requests/'.$id, ['approve' => (bool) $accept])));
+        }
+    }
+
+    private function afterAction(array $result): void
+    {
+        $this->notice = $result['notice'] ?? null;
+        if (isset($result['review'])) {
+            $this->notice = 'Review the proposed change and credit cost below.';
+            $this->appInfo = null;
+        } elseif (isset($result['id'])) {
+            $this->appInfo = Api::call('GET', '/apps/'.$result['id']);
+        }
+        $this->refresh();
+    }
+
+    public function leave(): void
+    {
+        $this->cancelVoice();
+        if ($this->appInfo) {
+            $this->appInfo = null;
+            $this->prompt = '';
+            $this->notice = null;
+            $this->cancel();
+            $this->refresh();
+        } else {
+            $this->navigate('/');
+        }
+    }
+
+    public function onBackPressed(): void
+    {
+        $this->leave();
+    }
+
+    public function voice(): void
+    {
+        if ($this->voiceId) {
+            $this->readVoice('stop');
+
+            return;
+        }
+        $this->voiceId = Str::random(20);
+        $this->readVoice('start');
+    }
+
+    private function cancelVoice(): void
+    {
+        if ($this->voiceId) {
+            $this->readVoice('cancel');
+        }
+        $this->voiceId = null;
+    }
+
+    private function readVoice(string $action = 'read'): void
+    {
+        $data = function_exists('nativephp_call') ? json_decode((string) nativephp_call('JumpClient.Dictate',
+            json_encode(['id' => $this->voiceId, 'action' => $action])), true) : null;
+        if (($data['state'] ?? null) === 'listening') {
+            return;
+        }
+        $this->voiceId = null;
+        if (filled($data['text'] ?? null)) {
+            $this->prompt = trim($this->prompt.' '.$data['text']);
+            $this->notice = 'Review your words before sending.';
+        } elseif ($action !== 'cancel') {
+            $this->notice = 'Speech input unavailable. Type or use keyboard dictation.';
+        }
+    }
+
+    public function render(): View
+    {
+        return view('native.companion', ['account' => $this->account, 'appInfo' => $this->appInfo, 'code' => $this->code,
+            'pending' => $this->pending, 'release' => $this->release, 'notice' => $this->notice, 'listening' => (bool) $this->voiceId,
+            'canPush' => config('nativephp.jump_push',false)]);
+    }
+}
