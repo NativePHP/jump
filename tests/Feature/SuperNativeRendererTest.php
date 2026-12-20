@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\SuperNativeLive;
 use App\Support\SuperNativeRenderer;
 use Native\Mobile\Edge\CallbackRegistry;
 use Native\Mobile\Edge\NativeElementCollector as Collector;
@@ -94,6 +95,24 @@ it('keeps text literal and ignores remote callback, device and template instruct
         ->and(json_encode($tree))->not->toContain('showCamera', 'secret');
 });
 
+it('renders only a fixed-origin project image in design and live previews', function (bool $live) {
+    $key = '12345678-1234-1234-1234-123456789abc/1234567890abcdef';
+    $this->preview['live'] = $live;
+    $this->preview['screens'][1]['name'] = 'Cover';
+    $this->preview['screens'][1]['nodes'] = [[
+        'type' => 'column', 'attrs' => ['class' => 'w-20 h-20 object-contain', 'src' => 'file:///private'],
+        'project_image' => $key, 'children' => [],
+    ]];
+    $frame = $live ? SuperNativeLive::fromResponse($this->preview, '/s2', [
+        'screen' => $this->preview['screens'][1], 'account' => 'Tester', 'actions' => [],
+    ]) : null;
+    SuperNativeRenderer::validate($this->preview);
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s2', $frame))->toArray(new CallbackRegistry);
+    expect($tree['children'][0]['type'])->toBe('image')
+        ->and($tree['children'][0]['props']['src'])->toBe('https://app.supernative.app/jump/assets/'.$key)
+        ->and(json_encode($tree))->not->toContain('file:///private');
+})->with([false, true]);
+
 it('shares one phone clock across text leaves and falls back to UTC when unavailable', function (?string $zone) {
     $timezone = date_default_timezone_get();
     $this->travelTo('2026-12-18 12:00:00 UTC');
@@ -132,6 +151,13 @@ it('rejects invalid elements on any screen before accepting an update', function
 })->with([
     'native plugin' => [['type' => 'camera']],
     'browser' => [['type' => 'web_view']],
+    'playback URL' => [['type' => 'column', 'project_media' => ['id' => 1, 'operation' => 'audio/https://localhost/private']]],
+    'playback injection' => [['type' => 'column', 'project_media' => ['id' => "2);stopPreview('", 'operation' => 'stop']]],
+    'playback traversal' => [['type' => 'column', 'project_media' => ['id' => 2, 'operation' => 'video/12345678-1234-1234-1234-123456789abc/../../private']]],
+    'project image URL' => [['type' => 'column', 'project_image' => 'https://localhost/secret']],
+    'project image traversal' => [['type' => 'column', 'project_image' => '12345678-1234-1234-1234-123456789abc/../../private']],
+    'project image query' => [['type' => 'column', 'project_image' => '12345678-1234-1234-1234-123456789abc/1234567890abcdef?url=foo']],
+    'project image children' => [['type' => 'column', 'project_image' => '12345678-1234-1234-1234-123456789abc/1234567890abcdef', 'children' => [['type' => 'text']]]],
     'local image' => [['type' => 'image', 'attrs' => ['src' => 'file:///tmp/private.png']]],
     'spoofed host' => [['type' => 'image', 'attrs' => ['src' => 'https://images.unsplash.com@localhost/path']]],
     'external link' => [['type' => 'pressable', 'to' => 'https://example.test']],
@@ -186,4 +212,17 @@ it('rejects unknown font sources before accepting a preview', function () {
     $data = $this->preview;
     $data['screens'][1]['nodes'] = array_map(fn ($n) => ['type' => 'text', 'attrs' => ['font' => "snf1_Face{$n}_400"]], range(1, 19));
     expect(fn () => SuperNativeRenderer::validate($data))->toThrow(InvalidArgumentException::class);
+});
+
+it('preserves dark and light brand art opacity in the native collector', function () {
+    $key = '12345678-1234-1234-1234-123456789abc/1234567890abcdef';
+    $this->preview['screens'][1]['nodes'] = [
+        ['type' => 'column', 'project_image' => $key, 'attrs' => ['class' => 'object-contain dark:opacity-0.01']],
+        ['type' => 'column', 'project_image' => $key, 'attrs' => ['class' => 'object-contain opacity-0 dark:opacity-100']],
+    ];
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s2'))->toArray(new CallbackRegistry);
+    [$light, $dark] = $tree['children'];
+    expect($light['props']['dark_opacity'])->toBeGreaterThan(0)->toBeLessThan(0.001)
+        ->and($dark['props']['dark_opacity'])->toEqual(1)
+        ->and($dark['style']['opacity'])->toEqual(0);
 });

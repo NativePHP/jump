@@ -15,6 +15,7 @@ use Native\Mobile\Support\AsyncTaskTransport;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 use NativePHP\JumpClient\Facades\JumpClient;
+use NativePHP\MediaPlayer\Facades\MediaPlayer;
 
 const JUMP_PREVIEW_API = 'https://app.supernative.app/jump';
 
@@ -1168,3 +1169,28 @@ it('uses all dark gradient stops while preserving light colors, alpha and direct
             && $n['props']['gradient_stops'] === '#FFFFFF,#80FFFFFF,#00000000' && $n['props']['gradient_dy'] == -1)
         ->assertElement('column', fn ($n) => ($n['props']['dark_gradient_stops'] ?? null) === '#269EBFE4,#182238' && $n['props']['gradient_dx'] == 1);
 });
+
+it('plays library files on tap only and stops preview audio before leaving', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $file = '12345678-1234-1234-1234-123456789abc/1234567890abcdef';
+    $url = 'https://app.supernative.app/a/12345678-1234-1234-1234-123456789abc?v=1234567890abcdef';
+    foreach (['audio/'.$file, 'pause', 'resume', 'stop', 'video/'.$file] as $index => $operation) {
+        $snapshot['screens'][0]['nodes'][] = [
+            'type' => 'column',
+            'project_media' => ['id' => $index + 1, 'operation' => $operation],
+            'children' => [['type' => 'text', 'attrs' => ['text' => 'Control '.$index]]],
+        ];
+    }
+
+    MediaPlayer::shouldReceive('play')->twice()->with($url)->ordered()->andReturn(true);
+    MediaPlayer::shouldReceive('pause')->once();
+    MediaPlayer::shouldReceive('resume')->once();
+    MediaPlayer::shouldReceive('stop')->twice();
+    MediaPlayer::shouldReceive('present')->once()->with($url)->andReturn(true);
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    $preview->call('pressMedia', str_repeat('0', 16), 1)->tap('preview-2')->tap('preview-4');
+    MediaPlayer::shouldNotHaveReceived('play');
+    MediaPlayer::shouldNotHaveReceived('stop');
+    $preview->tap('preview-1')->tap('preview-2')->tap('preview-3')->tap('preview-4')
+        ->tap('preview-5')->tap('preview-1')->call('leavePreview');
+})->with(['ios', 'android']);

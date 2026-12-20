@@ -23,6 +23,9 @@ final class SuperNativeRenderer
 
     private const IMAGE = '~^https://(?:images\.unsplash\.com|plus\.unsplash\.com|images\.pexels\.com|i\.pravatar\.cc|randomuser\.me|picsum\.photos)/[a-zA-Z0-9_/.,%=+?&-]+$~D';
 
+    // Only the public file ID and content revision cross the preview boundary.
+    private const PROJECT_FILE = '[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/[a-f0-9]{16}';
+
     // Match the named clock formats in generated apps. Never accept raw PHP date patterns.
     private const CLOCK_FORMATS = [
         'date' => 'l, F j', 'date:long' => 'l, F j', 'date:full' => 'l, F j, Y', 'date:medium' => 'M j, Y',
@@ -350,6 +353,21 @@ final class SuperNativeRenderer
             if (! is_array($input) || count($input) > 12 || ! is_string($input['class'] ?? '') || strlen($input['class'] ?? '') > 900) {
                 throw new InvalidArgumentException('Invalid preview attributes.');
             }
+            if (isset($node['project_image'])) {
+                if ($type !== 'column' || $children !== [] || isset($node['control']) || isset($node['drawing'])
+                    || ! is_string($node['project_image']) || ! preg_match('~^'.self::PROJECT_FILE.'$~D', $node['project_image'])) {
+                    throw new InvalidArgumentException('Invalid project image.');
+                }
+            }
+            if (isset($node['project_media'])) {
+                $media = $node['project_media'];
+                if (! in_array($type, ['column', 'row'], true) || isset($node['project_image']) || isset($node['control']) || isset($node['drawing'])
+                    || ! is_array($media) || count($media) !== 2 || ! is_int($media['id'] ?? null) || $media['id'] < 1 || $media['id'] > 10000
+                    || ! is_string($media['operation'] ?? null)
+                    || ! preg_match('~^(?:pause|resume|stop|(?:audio|video)/'.self::PROJECT_FILE.')$~D', $media['operation'])) {
+                    throw new InvalidArgumentException('Invalid project playback.');
+                }
+            }
             if (isset($node['control'])) {
                 if (isset($node['to']) || isset($node['top_bar']) || ! in_array($type, ['column', 'row', 'text', 'icon', 'spacer'], true)) {
                     throw new InvalidArgumentException('Invalid control target.');
@@ -520,8 +538,8 @@ final class SuperNativeRenderer
         $args = "'{$revision}', {$id}";
         $attrs['ref'] = "preview-{$id}";
         $attrs['native-key'] = "control-{$revision}-{$id}";
-        if (in_array($c['kind'], ['choice', 'change', 'radio'], true)) {
-            $attrs['_press'] = "pressPreview({$args})";
+        if (in_array($c['kind'], ['choice', 'change', 'radio', 'media'], true)) {
+            $attrs['_press'] = $c['kind'] === 'media' ? "pressMedia({$args})" : "pressPreview({$args})";
             $children = $node['children'] ?? [];
             if ($node['type'] === 'row') {
                 $attrs['class'] .= ' flex-row';
@@ -594,6 +612,12 @@ final class SuperNativeRenderer
             if ($gradient = self::gradient($class)) {
                 $attrs['gradient'] = $gradient;
             }
+            if (isset($node['project_media'])) {
+                $node['control'] = ['kind' => 'media', 'id' => $node['project_media']['id']];
+                $this->control($node, $attrs);
+
+                continue;
+            }
             if ($control) {
                 if ($control['kind'] === 'read') {
                     $input['text'] = $this->controls->label($control);
@@ -614,6 +638,12 @@ final class SuperNativeRenderer
                 $attrs['ref'] = 'jump-supernative-backdrop-'.$index;
                 $attrs['morph'] = 'none';
                 $attrs['class'] .= ' inset-0';
+            }
+            if (isset($node['project_image'])) {
+                // Older clients display the empty layout column. Never accept
+                // an arbitrary host, local path, or auth token from a screen.
+                $kind = 'image';
+                $input['src'] = 'https://app.supernative.app/jump/assets/'.$node['project_image'];
             }
             if (in_array($kind, self::CONTAINERS, true)) {
                 if ($kind === 'scroll_view' && ($input['horizontal'] ?? null) === true) {
@@ -645,7 +675,7 @@ final class SuperNativeRenderer
                 }
             } elseif ($kind === 'image') {
                 $attrs['src'] = $input['src'] === 'jump:portrait' ? $this->portraitPath : $input['src'];
-                $attrs['fit'] = 'cover';
+                $attrs['fit'] = in_array('object-contain', explode(' ', $class), true) ? 'contain' : 'cover';
             } elseif ($kind === 'icon') {
                 foreach (['name', 'ios', 'android'] as $key) {
                     if ($icon = self::icon($input[$key] ?? null)) {

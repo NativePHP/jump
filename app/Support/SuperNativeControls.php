@@ -16,6 +16,8 @@ final class SuperNativeControls
 
     private array $items = [];
 
+    private array $media = [];
+
     private array $examples = [];
 
     private array $picks = [];
@@ -86,6 +88,9 @@ final class SuperNativeControls
     private function collect(array $nodes): void
     {
         foreach ($nodes as $node) {
+            if ($m = $node['project_media'] ?? null) {
+                $this->media[$m['id']] = $m['operation'];
+            }
             if ($c = $node['control'] ?? null) {
                 $this->items[$c['id']] = $c;
                 if ($c['secure'] ?? false) {
@@ -100,6 +105,11 @@ final class SuperNativeControls
             }
             $this->collect($node['children'] ?? []);
         }
+    }
+
+    public function media(string $revision, int $id): ?string
+    {
+        return $revision === $this->revision ? ($this->media[$id] ?? null) : null;
     }
 
     public function update(string $revision, int $id, mixed $value, bool $tap): ?array
