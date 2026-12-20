@@ -1322,3 +1322,38 @@ it('ignores stale gesture callbacks when only a live action revision changes', f
         ->longPress('preview-gesture-1')->assertSee('This will delete real data in the app.');
     Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
 });
+
+function jumpRowAction(string $group, string $label, string $target = '/s2', bool $confirm = false): array
+{
+    return compact('group', 'label', 'target', 'confirm') + ['color' => '#3950C2', 'icon' => 'archive', 'placement' => 'top'];
+}
+
+it('keeps the row tap, native menu and swipe reveal buttons on the same row', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][1]['row_actions'] = [
+        jumpRowAction('menu', 'View details'), jumpRowAction('left', 'Archive'), jumpRowAction('right', 'Remove', '/s2', true),
+    ];
+    $preview = liveJumpPreview(null, frames: Http::sequence()->push($snapshot), platform: $platform);
+    $preview->assertElement('gesture_area')
+        ->assertElement('pressable', fn ($node) => ($node['props']['has_context_menu'] ?? false) && isset($node['on_press']))
+        ->tap('View event')->assertSee('Morning swim')->tap('Return to list')
+        ->tap('Archive')->assertSee('Morning swim')->tap('Return to list')
+        ->tap('Remove')->assertSee('Confirm Remove')->tap('Cancel')->assertSee('Upcoming events')
+        ->tap('Remove')->tap('Confirm Remove')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('shows reactions on hold and sends approved live actions through review', function (string $platform) {
+    $frame = liveJumpScreen();
+    $frame['screen']['nodes'][0]['row_actions'] = [jumpRowAction('popover', '👍', 'action:23')];
+    $preview = liveJumpPreview(Http::response($frame), platform: $platform);
+    $preview->longPress('preview-row-1')
+        ->assertElement('popover', fn ($node) => $node['props']['visible'] ?? false)
+        ->tap('👍')->assertSee('Review changes');
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+})->with(['ios', 'android']);
+
+it('rejects undeclared row action destinations and malformed menu options', function (array $change) {
+    $frame = liveJumpScreen();
+    $frame['screen']['nodes'][0]['row_actions'] = [$change + jumpRowAction('menu', 'Save', 'action:23')];
+    liveJumpPreview(Http::response($frame))->assertSee('Live data unavailable');
+})->with([[['target' => 'action:99']], [['target' => "go('back')"]], [['group' => 'callback']], [['color' => 'red;']], [['confirm' => 'yes']]]);

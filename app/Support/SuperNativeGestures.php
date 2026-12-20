@@ -9,6 +9,16 @@ use Native\Mobile\Edge\SharedValue;
 /** One preview's native bindings. Only local IDs and event names enter callbacks. */
 final class SuperNativeGestures
 {
+    public readonly SuperNativeScrolling $scrolling;
+
+    public readonly SuperNativeRowActions $rows;
+
+    public function __construct()
+    {
+        $this->scrolling = new SuperNativeScrolling;
+        $this->rows = new SuperNativeRowActions;
+    }
+
     private string $revision = '';
 
     private array $targets = [];
@@ -26,6 +36,8 @@ final class SuperNativeGestures
             $this->revision = $revision;
         }
         $this->targets = [];
+        $this->scrolling->begin($revision);
+        $this->rows->begin($revision);
     }
 
     /** Keep pans and zoom stable across the two-second preview poll. */
@@ -57,6 +69,31 @@ final class SuperNativeGestures
         }
 
         return $attrs;
+    }
+
+    /** Shared values survive polling until the frame or account changes. */
+    public function motion(array $drag): array
+    {
+        $id = count($this->targets) + 1;
+        $this->targets[$id] = ['motion' => $drag];
+        $handler = "previewMotion('{$this->revision}', {$id})";
+        $axis = $drag['axis'];
+        if ($axis === 'swipe') {
+            return ['_swipe' => $handler, 'swipe-fingers' => $drag['fingers']];
+        }
+        $attrs = $this->bindings[$id] ??= ['pan-'.$axis => SharedValue::make()];
+
+        return $attrs + (isset($drag['snap']) ? ['snap-'.$axis => $drag['snap']] : ['trigger-'.$axis => $drag['trigger'], '_trigger' => $handler]);
+    }
+
+    public function motionDestination(string $revision, int $id, string $direction): ?string
+    {
+        $drag = $this->targets[$id]['motion'] ?? null;
+        if ($this->revision !== $revision || ! $drag || ($drag['direction'] ?? '') !== $direction) {
+            return null;
+        }
+
+        return $drag['to'] ?? null;
     }
 
     public function destination(string $revision, int $id, string $event, float $x, float $y): ?string
