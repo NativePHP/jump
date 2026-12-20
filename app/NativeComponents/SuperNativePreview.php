@@ -26,6 +26,7 @@ use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Events\Scanner\ScannerCancelled;
 use Native\Mobile\Facades\Dialog;
 use NativePHP\JumpClient\Facades\JumpClient;
+use NativePHP\MediaPlayer\Facades\MediaPlayer;
 use Throwable;
 
 final class SuperNativePreview extends NativeComponent
@@ -47,6 +48,8 @@ final class SuperNativePreview extends NativeComponent
     private ?array $snapshot = null;
 
     private array $previewValues = [];
+
+    private bool $previewAudio = false;
 
     private string $current = '';
 
@@ -569,6 +572,52 @@ final class SuperNativePreview extends NativeComponent
         $this->updatePreviewControl($revision, $id, null, true);
     }
 
+    /** Only a deliberate tap on the current validated frame can start playback. */
+    public function pressMedia(string $revision, int $id): void
+    {
+        if (! $this->snapshot || $this->expires <= time() || $this->needsAuth() || $this->updating ||
+            $this->liveOpen || $this->readError || $this->commentTarget || ! ($page = $this->currentScreen())) {
+            return;
+        }
+        $operation = (new SuperNativeControls($page))->media($revision, $id);
+        if (! $operation) {
+            return;
+        }
+        if ($operation === 'pause' || $operation === 'resume' || $operation === 'stop') {
+            if ($this->previewAudio) {
+                match ($operation) {
+                    'pause' => MediaPlayer::pause(),
+                    'resume' => MediaPlayer::resume(),
+                    'stop' => $this->stopPreviewAudio(),
+                };
+            }
+
+            return;
+        }
+
+        // The renderer verifies the kind, public UUID and revision. Avoid
+        // forwarding a bearer token or accepting a URL from the app's data.
+        [$kind, $uuid, $version] = explode('/', $operation);
+        $url = "https://app.supernative.app/a/{$uuid}?v={$version}";
+        $this->stopPreviewAudio();
+        if ($kind === 'audio') {
+            $started = $this->previewAudio = MediaPlayer::play($url);
+        } else {
+            $started = MediaPlayer::present($url);
+        }
+        if (! $started) {
+            Dialog::toast('Jump could not play this file.');
+        }
+    }
+
+    private function stopPreviewAudio(): void
+    {
+        if ($this->previewAudio) {
+            $this->previewAudio = false;
+            MediaPlayer::stop();
+        }
+    }
+
     public function changePreview(string $revision, int $id, mixed $value): void
     {
         $this->updatePreviewControl($revision, $id, $value, false);
@@ -876,6 +925,7 @@ final class SuperNativePreview extends NativeComponent
 
     private function clearAccountContent(): void
     {
+        $this->stopPreviewAudio();
         $this->previewValues = [];
         $this->toolsOpen = false;
         $this->notifiedEdit = null;
