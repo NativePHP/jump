@@ -194,6 +194,31 @@ it('patches only same-route local preview navigation for native chrome and survi
     ['android', 'androidstudio', '/app/src/main/java/com/nativephp/mobile/ui/nativerender/NativeElementBridge.kt'],
 ]);
 
+it('keeps the visible photo in flight while a live screen loads its replacement', function () {
+    $build = sys_get_temp_dir().'/jump-flight-'.bin2hex(random_bytes(10));
+    $folder = '/NativePHP/NativeRender/';
+    $files = ['HeroFlightStore.swift', 'HeroFlightOverlay.swift', 'NativeRootStackRenderer.swift'];
+    try {
+        File::ensureDirectoryExists($build.$folder);
+        foreach ($files as $file) {
+            File::copy(base_path('vendor/nativephp/mobile/resources/xcode'.$folder.$file), $build.$folder.$file);
+        }
+        $options = ['--platform' => 'ios', '--build-path' => $build];
+        $this->artisan('native:jump-client:patch-shell', $options)->assertSuccessful();
+        $this->artisan('native:jump-client:patch-shell', $options)->assertSuccessful();
+        $store = File::get($build.$folder.$files[0]);
+        $view = File::get($build.$folder.$files[1]);
+        expect(substr_count($store, 'NativeUIImageMorph.shared.onScreen(ref)'))->toBe(1)
+            ->and($store)->toContain('ref.hasPrefix("sn-photo-")', 'jumpPhotos.removeValue(forKey: ref)', 'timedFromTakeOff || jumpPhoto != nil')
+            ->and($store)->toContain('NativeUIImageMorph.shared.hide(Array(jumpPhotos.keys))', 'NativeUIImageMorph.shared.show([ref])')
+            ->and(File::get($build.$folder.$files[2]))->toContain('if uri == "/supernative" && node.props', 'renderRoot(node, isRoot: isRoot)')
+            ->and(substr_count($view, 'photo.image.resizable()'))->toBe(1)
+            ->and($view)->toContain('NodeView(node: flight.node)');
+    } finally {
+        File::deleteDirectory($build);
+    }
+});
+
 it('keeps the preview contract aligned with the pinned mobile renderers', function () {
     $ios = File::get(base_path('vendor/nativephp/mobile/resources/xcode/NativePHP/NativeRender/ScreenTransitions.swift'));
     $android = File::get(base_path('vendor/nativephp/mobile/resources/androidstudio/app/src/main/java/com/nativephp/mobile/ui/nativerender/NativeUIRenderer.kt'));
