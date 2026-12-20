@@ -39,6 +39,38 @@ class PatchShellCommand extends NativePluginHookCommand
     /** Where the runtime lived before it moved out of the discovery plugin. */
     private const LEGACY_ANDROID_RUNTIME_IMPORT = 'com.nativephp.discovery.JumpElementRuntime';
 
+    /**
+     * On Mobile 4.9, native chrome suppresses the explicit transition because
+     * it expects a change in the native path. All local preview pages share
+     * one path. Keep normal navigation and ordinary poll frames untouched.
+     */
+    private function patchPreviewTransitions(string $file): string
+    {
+        $source = file_get_contents($file);
+        if (str_contains($source, 'jumpPreviewSwap') || ! str_contains($source, 'nativeChromeContinuation')) {
+            return $source;
+        }
+        $ios = $this->isIos();
+        $let = $ios ? 'let' : 'val';
+        $padding = $ios ? '            ' : '                        ';
+        $anchor = $let." nativeChromeContinuation =\n"
+            .$padding.'    (prevRootType == "native_root_stack" && newRootType == "native_root_stack") ||'."\n"
+            .$padding.'    (prevRootType == "native_root_tabs"  && newRootType == "native_root_tabs")';
+        if (substr_count($source, $anchor) !== 1) {
+            throw new \RuntimeException('jump-client: check native chrome transition handling for this Mobile version.');
+        }
+        $previous = $ios ? 'previousTree?.root.props' : 'prev?.root?.props?';
+        $uri = $ios ? 'getString("current_uri", default: "")' : 'getString("current_uri", "")';
+        $replacement = $let." jumpPreviewSwap = update.isNav &&\n"
+            .$padding."    tree.root.props.{$uri} == \"/supernative\" &&\n"
+            .$padding."    {$previous}.{$uri} == \"/supernative\"\n"
+            .$padding.str_replace('nativeChromeContinuation =', 'nativeChromeContinuation = !jumpPreviewSwap && (', $anchor).')';
+        $source = str_replace($anchor, $replacement, $source);
+        file_put_contents($file, $source);
+
+        return $source;
+    }
+
     public function handle(): int
     {
         if ($this->isIos()) {
@@ -129,7 +161,7 @@ class PatchShellCommand extends NativePluginHookCommand
             return self::SUCCESS;
         }
 
-        $src = file_get_contents($file);
+        $src = $this->patchPreviewTransitions($file);
         // Only a SwiftUI press can authorize one local feedback image. This
         // hook is independent of the pre-existing remote event fork.
         $tap = 'JumpClientFunctions.CapturePreview.recordPress(callbackId, nodeId: nodeId)';
@@ -324,7 +356,7 @@ class PatchShellCommand extends NativePluginHookCommand
             return self::SUCCESS;
         }
 
-        $src = file_get_contents($file);
+        $src = $this->patchPreviewTransitions($file);
 
         // Patch previously installed shells too, before returning for an existing fork.
         $record = 'com.nativephp.jumpclient.JumpClientFunctions.CapturePreview.recordPress(callbackId, nodeId)';

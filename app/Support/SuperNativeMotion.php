@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support;
 
 use InvalidArgumentException;
+use Native\Mobile\Edge\Transition;
 
 /** The preview accepts numeric animation settings and resolved links, never handlers. */
 final class SuperNativeMotion
@@ -99,11 +100,31 @@ final class SuperNativeMotion
         return $photos && array_intersect($photos, self::photos($to['nodes'] ?? [])) !== [];
     }
 
-    /** Jump changes the frame inside one route. Stage the same native swap as NativeRouter. */
-    public static function transition(array $from, array $to, bool $back): void
+    public static function checkTransition(mixed $value): void
     {
-        if (function_exists('nativephp_call') && self::paired($from, $to, $back)) {
-            nativephp_call('NativeUI.Transition.Set', '{"type":"morph"}');
+        if ($value !== null && (! is_string($value) || Transition::tryFrom($value) === null)) {
+            throw new InvalidArgumentException('Invalid preview transition.');
         }
+    }
+
+    /** Jump changes the frame inside one route. Stage the same native swap as NativeRouter. */
+    public static function transition(array $from, array $to, bool $back, ?string $override = null): void
+    {
+        // A native bottom sheet already presents and dismisses its own content.
+        if (! function_exists('nativephp_call') || ! $from || ! $to || isset($from['sheet']) || isset($to['sheet'])) {
+            return;
+        }
+        $effect = Transition::tryFrom($override ?? '');
+        if ($effect === null && self::paired($from, $to, $back)) {
+            $effect = Transition::Morph;
+        }
+        $effect ??= $back
+            ? Transition::tryFrom($from['exit'] ?? '') ?? Transition::SlideFromLeft
+            : Transition::tryFrom($to['enter'] ?? '') ?? (in_array($to['path'], array_column($from['tabs'] ?? [], 'url'), true)
+                ? Transition::Fade
+                : Transition::SlideFromRight);
+
+        // The system bridge resolves Reduce Motion at the instant of navigation.
+        nativephp_call('NativeUI.Transition.Set', json_encode(['type' => $effect->value], JSON_THROW_ON_ERROR));
     }
 }
