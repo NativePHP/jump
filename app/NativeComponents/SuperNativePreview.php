@@ -23,6 +23,7 @@ use Native\Mobile\Attributes\On;
 use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\Layouts\Builders\TabBarOptions;
 use Native\Mobile\Edge\NativeComponent;
+use Native\Mobile\Edge\Transition;
 use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Events\Scanner\ScannerCancelled;
@@ -227,32 +228,37 @@ final class SuperNativePreview extends NativeComponent
     /**
      * Apply each simulator visit once. Repeated relay responses must not pull
      * someone back after they navigate independently on the phone. Only change
-     * pages here: go() can execute actions and request a logout.
+     * pages here: go() can execute actions and request a logout. Return the
+     * outgoing frame so animation waits for a successful live read.
+     *
+     * @return array{array, ?SuperNativeLive, bool, ?string}|null
      */
-    private function followSimulator(Response $response): bool
+    private function followSimulator(Response $response): ?array
     {
         $header = $response->header('X-Jump-Navigation');
         if (! is_string($header) || $header === '' || strlen($header) > 1024) {
-            return false;
+            return null;
         }
         $visit = json_decode($header, false, 4);
         $id = $visit->id ?? null;
         $stack = $visit->stack ?? null;
+        $transition = $visit->transition ?? null;
         if (! is_string($id) || ! Str::isUuid($id) || $id === $this->lastSimulatorVisit
+            || ($transition !== null && (! is_string($transition) || ! Transition::tryFrom($transition)))
             || ! is_array($stack) || ! $stack || count($stack) > 33) {
-            return false;
+            return null;
         }
         $paths = array_column($this->snapshot['screens'], 'path');
         foreach ($stack as $path) {
             if (! is_string($path) || ! in_array($path, $paths, true)) {
-                return false;
+                return null;
             }
         }
 
         // Never move a draft, credentials, or a pending write to another page.
         $this->lastSimulatorVisit = $id;
         if ($this->commentTarget !== null || $this->liveOpen || $this->checkingAccess || $this->authBusy) {
-            return false;
+            return null;
         }
 
         $target = array_pop($stack);
@@ -265,26 +271,28 @@ final class SuperNativePreview extends NativeComponent
                     $this->authPage($mode);
                 }
 
-                return false;
+                return null;
             }
 
             // Signed-in previews never follow Back into a sign-in screen.
             $reserved = [...$authPaths, $auth['logout'] ?? null];
             if (in_array($target, $reserved, true)) {
-                return false;
+                return null;
             }
             $stack = array_values(array_diff($stack, $reserved));
         }
 
+        $back = $this->history === [...$stack, $target];
         $this->history = $stack;
         if ($target === $this->current) {
-            return false;
+            return null;
         }
 
+        $outgoing = $this->currentScreen();
         $this->current = $target;
         $this->editResult = null;
 
-        return true;
+        return [$outgoing, $this->frame, $back, $transition];
     }
 
     #[Poll(2000)]
@@ -332,6 +340,9 @@ final class SuperNativePreview extends NativeComponent
                     }
                 } elseif (! $moved) {
                     $this->receiveEditResult($response);
+                }
+                if ($moved) {
+                    $this->finishNavigation(...$moved);
                 }
 
                 return;
@@ -394,6 +405,9 @@ final class SuperNativePreview extends NativeComponent
             } elseif (($data['live'] ?? false) && ($moved || $resuming || $this->etag === null || $this->etag !== $previousTag)) {
                 $this->loadLive();
             }
+            if ($moved) {
+                $this->finishNavigation(...$moved);
+            }
         } catch (ConnectionException) {
             if (++$this->missed >= 3) {
                 $this->endPreview('Lost the connection to SuperNative. Scan a new code to resume.');
@@ -424,7 +438,7 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
         if ($this->history && ! $this->needsAuth()) {
-            $this->go('back');
+            $this->go('back', $this->currentScreen()['back_transition'] ?? null);
 
             return;
         }
@@ -437,7 +451,7 @@ final class SuperNativePreview extends NativeComponent
         $this->gestures?->scrolling->change($revision, $id);
     }
 
-    public function go(string $destination): void
+    public function go(string $destination, ?string $transition = null): void
     {
         if (! $this->snapshot || time() >= $this->expires) {
             $this->endPreview();
@@ -480,15 +494,22 @@ final class SuperNativePreview extends NativeComponent
             if ($this->snapshot['live'] ?? false) {
                 $this->loadLive();
             }
-            if (! $this->updating && ! $this->readError && ! $this->needsAuth()) {
-                if (isset($this->currentScreen()['sheet']) && ! isset($outgoing['sheet']) && $destination !== 'back') {
-                    $this->gestures?->scrolling->behindSheet($from, $outgoingFrame);
-                } else {
-                    $this->gestures?->scrolling->behindSheet();
-                }
-                SuperNativeMotion::transition($outgoing, $this->currentScreen(), $destination === 'back');
-            }
+            $this->finishNavigation($outgoing, $outgoingFrame, $destination === 'back', $transition);
         }
+    }
+
+    private function finishNavigation(array $outgoing, ?SuperNativeLive $frame, bool $back, ?string $transition): void
+    {
+        if (! $outgoing || ! $this->snapshot || $this->updating || $this->readError || $this->needsAuth()) {
+            return;
+        }
+        $incoming = $this->currentScreen();
+        if (isset($incoming['sheet']) && ! isset($outgoing['sheet']) && ! $back) {
+            $this->gestures?->scrolling->behindSheet($outgoing['path'], $frame);
+        } else {
+            $this->gestures?->scrolling->behindSheet();
+        }
+        SuperNativeMotion::transition($outgoing, $incoming, $back, $transition);
     }
 
     private function liveSession(): bool
@@ -597,7 +618,7 @@ final class SuperNativePreview extends NativeComponent
     {
         $to = $this->gestures?->destination($revision, $id, $event, $x, $y);
         if ($to !== null && ! $this->updating && ! $this->readError) {
-            $this->go($to);
+            $this->go($to, $this->gestures->transition($id));
         }
     }
 
@@ -608,7 +629,7 @@ final class SuperNativePreview extends NativeComponent
         }
         $to = $this->gestures?->rows->event($revision, $id, $event, $index);
         if ($to !== null) {
-            $this->go($to);
+            $this->go($to, $this->gestures->rows->transition($id, $index));
         }
     }
 
@@ -616,7 +637,7 @@ final class SuperNativePreview extends NativeComponent
     {
         $to = $this->gestures?->motionDestination($revision, $id, $direction);
         if ($to !== null && ! $this->updating && ! $this->readError) {
-            $this->go($to);
+            $this->go($to, $this->gestures->transition($id));
         }
     }
 

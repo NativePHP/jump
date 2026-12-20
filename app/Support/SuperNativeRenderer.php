@@ -324,6 +324,9 @@ final class SuperNativeRenderer
 
     private function checkScreen(array $screen): void
     {
+        SuperNativeMotion::checkTransition($screen['enter'] ?? null);
+        SuperNativeMotion::checkTransition($screen['exit'] ?? null);
+        SuperNativeMotion::checkTransition($screen['back_transition'] ?? null);
         if (isset($screen['sheet'])) {
             SuperNativeScrolling::checkSheet($screen['sheet']);
         }
@@ -336,6 +339,7 @@ final class SuperNativeRenderer
                 throw new InvalidArgumentException('Unknown preview tab.');
             }
             self::text($tab['label'] ?? '', 80);
+            SuperNativeMotion::checkTransition($tab['transition'] ?? null);
         }
         $count = 0;
         $this->checkNodes($screen['nodes'] ?? null, 1, $count);
@@ -352,6 +356,7 @@ final class SuperNativeRenderer
         self::text($bar['title'] ?? null, 2000);
         self::text($bar['subtitle'] ?? '', 2000);
         foreach ($bar['actions'] as $action) {
+            SuperNativeMotion::checkTransition($action['transition'] ?? null);
             self::text($action['label'] ?? null, 80);
             $this->checkDestination($action['to'] ?? null);
         }
@@ -393,6 +398,7 @@ final class SuperNativeRenderer
                 continue;
             }
             self::text($action['label'] ?? null, 80);
+            SuperNativeMotion::checkTransition($action['transition'] ?? null);
             self::checkBarImage($action['image'] ?? null);
             if (isset($action['items'])) {
                 if ($menu || isset($action['to']) || empty($action['items'])) {
@@ -455,6 +461,7 @@ final class SuperNativeRenderer
                 throw new InvalidArgumentException('Invalid preview attributes.');
             }
             SuperNativeScrolling::checkNode($node);
+            SuperNativeMotion::checkTransition($node['transition'] ?? null);
             foreach (['a11y-label' => 160, 'a11y-hint' => 240] as $attribute => $max) {
                 if (isset($input[$attribute]) && (! is_string($input[$attribute]) || mb_strlen($input[$attribute]) > $max)) {
                     throw new InvalidArgumentException('Invalid accessibility text.');
@@ -724,6 +731,12 @@ final class SuperNativeRenderer
         return false;
     }
 
+    /** Destinations and transition names are both validated before rendering. */
+    private static function link(string $to, ?string $transition): string
+    {
+        return $transition === null ? "go('{$to}')" : "go('{$to}', '{$transition}')";
+    }
+
     private function nodes(array $nodes, bool $root = true, bool $backdrop = false, ?SharedValue $drag = null, array $rowAttrs = []): void
     {
         foreach ($nodes as $index => $node) {
@@ -731,10 +744,11 @@ final class SuperNativeRenderer
                 continue;
             }
             $kind = $node['type'];
+            $transition = $node['transition'] ?? null;
             if (isset($node['row_actions'])) {
                 $items = $node['row_actions'];
                 unset($node['row_actions']);
-                $this->gestures->rows->render($items, $kind === 'pressable', fn (array $attrs) => $this->nodes([$node], $root, $backdrop, $drag, $attrs));
+                $this->gestures->rows->render($items, $kind === 'pressable', fn (array $attrs) => $this->nodes([$node], $root, $backdrop, $drag, $attrs), $transition);
 
                 continue;
             }
@@ -800,7 +814,7 @@ final class SuperNativeRenderer
             }
             if (isset($node['motion']['drag'])) {
                 $axis = $node['motion']['drag']['axis'];
-                $attrs += $this->gestures->motion($node['motion']['drag']);
+                $attrs += $this->gestures->motion($node['motion']['drag'], $transition);
                 $inner = $node['children'][0];
                 $moving = ['class' => $this->classes($inner['attrs']['class'] ?? '')];
                 if ($axis !== 'swipe') {
@@ -816,7 +830,7 @@ final class SuperNativeRenderer
             }
             $attrs += $node['motion'] ?? [];
             if (isset($node['gestures'])) {
-                $attrs += $this->gestures->attributes($node['gestures'], isset($node['to']));
+                $attrs += $this->gestures->attributes($node['gestures'], isset($node['to']), $transition);
                 if (isset($node['motion']['ref'])) {
                     unset($attrs['morph']);
                 }
@@ -836,7 +850,7 @@ final class SuperNativeRenderer
                     $attrs['scroll-anchor'] = 'bottom';
                 }
                 if ($kind === 'pressable') {
-                    $attrs['_press'] = "go('{$node['to']}')";
+                    $attrs['_press'] = self::link($node['to'], $transition);
                 }
                 Collector::open($kind, $attrs);
                 $children = $node['children'] ?? [];
@@ -862,7 +876,7 @@ final class SuperNativeRenderer
                 }
             } elseif ($kind === 'image') {
                 if (isset($node['to'])) {
-                    $attrs['_press'] = "go('{$node['to']}')";
+                    $attrs['_press'] = self::link($node['to'], $transition);
                 }
                 $image = [
                     'src' => $input['src'] === 'jump:portrait' ? $this->portraitPath : $input['src'],
@@ -977,7 +991,7 @@ final class SuperNativeRenderer
             } else {
                 // Never accept a callback or external destination from a snapshot.
                 if (! isset($props['disabled'])) {
-                    $props['_press'] = "go('{$action['to']}')";
+                    $props['_press'] = self::link($action['to'], $action['transition'] ?? null);
                 }
                 Collector::leaf('top_bar_action', $props);
             }
@@ -1008,7 +1022,7 @@ final class SuperNativeRenderer
                 'active' => $to === $path,
                 // Each tab hosts the same Jump component. Only go() handles preview paths.
                 'url' => '/supernative',
-                '_press' => "go('{$to}')",
+                '_press' => self::link($to, $tab['transition'] ?? null),
             ]);
         }
         Collector::close();
@@ -1021,7 +1035,7 @@ final class SuperNativeRenderer
             $to = $tab['url'];
             $active = $to === $path;
             $color = $this->classes($active ? 'text-theme-primary' : 'text-theme-on-surface-variant');
-            Collector::open('pressable', ['class' => 'flex-1', '_press' => "go('{$to}')"]);
+            Collector::open('pressable', ['class' => 'flex-1', '_press' => self::link($to, $tab['transition'] ?? null)]);
             Collector::open('column', ['class' => 'w-full items-center gap-1 pb-2']);
             // Keep the active tab distinct even when the app's colors are similar.
             Collector::open('column', ['class' => $this->classes('w-9 h-1 rounded-full'.($active ? ' bg-theme-primary' : ''))]);

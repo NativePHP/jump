@@ -53,6 +53,7 @@ final class SuperNativeRowActions
                 throw new InvalidArgumentException('Invalid preview row action.');
             }
             $remaining[$group]--;
+            SuperNativeMotion::checkTransition($item['transition'] ?? null);
             $destination($item['target'] ?? null);
         }
         $menu = $remaining['menu'] < 6;
@@ -103,10 +104,15 @@ final class SuperNativeRowActions
         return $item['target'];
     }
 
-    public function render(array $items, bool $pressable, Closure $content): void
+    public function transition(int $id, int $index): ?string
+    {
+        return $this->rows[$id][$index]['transition'] ?? null;
+    }
+
+    public function render(array $items, bool $pressable, Closure $content, ?string $transition = null): void
     {
         $id = count($this->rows) + 1;
-        $this->rows[$id] = $items;
+        $this->rows[$id] = array_map(static fn ($item) => $item + ['transition' => $transition], $items);
         $args = "'{$this->revision}', {$id}";
         $groups = [];
         $attrs = ['ref' => 'preview-row-'.$id];

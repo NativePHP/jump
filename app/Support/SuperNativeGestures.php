@@ -41,10 +41,10 @@ final class SuperNativeGestures
     }
 
     /** Keep pans and zoom stable across the two-second preview poll. */
-    public function attributes(array $gestures, bool $tappable): array
+    public function attributes(array $gestures, bool $tappable, ?string $transition = null): array
     {
         $id = count($this->targets) + 1;
-        $this->targets[$id] = $gestures;
+        $this->targets[$id] = $gestures + ['transition' => $transition];
         $args = "'{$this->revision}', {$id}";
         $attrs = ['ref' => 'preview-gesture-'.$id, 'morph' => 'none'];
         foreach (['double_tap' => '_doubleTap', 'long_press' => '_longPress'] as $event => $attribute) {
@@ -72,10 +72,10 @@ final class SuperNativeGestures
     }
 
     /** Shared values survive polling until the frame or account changes. */
-    public function motion(array $drag): array
+    public function motion(array $drag, ?string $transition = null): array
     {
         $id = count($this->targets) + 1;
-        $this->targets[$id] = ['motion' => $drag];
+        $this->targets[$id] = ['motion' => $drag, 'transition' => $transition];
         $handler = "previewMotion('{$this->revision}', {$id})";
         $axis = $drag['axis'];
         if ($axis === 'swipe') {
@@ -84,6 +84,11 @@ final class SuperNativeGestures
         $attrs = $this->bindings[$id] ??= ['pan-'.$axis => SharedValue::make()];
 
         return $attrs + (isset($drag['snap']) ? ['snap-'.$axis => $drag['snap']] : ['trigger-'.$axis => $drag['trigger'], '_trigger' => $handler]);
+    }
+
+    public function transition(int $id): ?string
+    {
+        return $this->targets[$id]['transition'] ?? null;
     }
 
     public function motionDestination(string $revision, int $id, string $direction): ?string

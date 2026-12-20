@@ -39,6 +39,38 @@ class PatchShellCommand extends NativePluginHookCommand
     /** Where the runtime lived before it moved out of the discovery plugin. */
     private const LEGACY_ANDROID_RUNTIME_IMPORT = 'com.nativephp.discovery.JumpElementRuntime';
 
+    /**
+     * On Mobile 4.9, native chrome suppresses the explicit transition because
+     * it expects a change in the native path. All local preview pages share
+     * one path. Keep normal navigation and ordinary poll frames untouched.
+     */
+    private function patchPreviewTransitions(string $file): string
+    {
+        $source = file_get_contents($file);
+        if (str_contains($source, 'jumpPreviewSwap') || ! str_contains($source, 'nativeChromeContinuation')) {
+            return $source;
+        }
+        $ios = $this->isIos();
+        $let = $ios ? 'let' : 'val';
+        $padding = $ios ? '            ' : '                        ';
+        $anchor = $let." nativeChromeContinuation =\n"
+            .$padding.'    (prevRootType == "native_root_stack" && newRootType == "native_root_stack") ||'."\n"
+            .$padding.'    (prevRootType == "native_root_tabs"  && newRootType == "native_root_tabs")';
+        if (substr_count($source, $anchor) !== 1) {
+            throw new \RuntimeException('jump-client: check native chrome transition handling for this Mobile version.');
+        }
+        $previous = $ios ? 'previousTree?.root.props' : 'prev?.root?.props?';
+        $uri = $ios ? 'getString("current_uri", default: "")' : 'getString("current_uri", "")';
+        $replacement = $let." jumpPreviewSwap = update.isNav &&\n"
+            .$padding."    tree.root.props.{$uri} == \"/supernative\" &&\n"
+            .$padding."    {$previous}.{$uri} == \"/supernative\"\n"
+            .$padding.str_replace('nativeChromeContinuation =', 'nativeChromeContinuation = !jumpPreviewSwap && (', $anchor).')';
+        $source = str_replace($anchor, $replacement, $source);
+        file_put_contents($file, $source);
+
+        return $source;
+    }
+
     public function handle(): int
     {
         if ($this->isIos()) {
@@ -105,8 +137,78 @@ class PatchShellCommand extends NativePluginHookCommand
         $this->info('jump-client: enabled release cleartext in network_security_config.xml.');
     }
 
+    /**
+     * A live portrait can have a new file path on every page. Keep the pixels
+     * that are already on screen for the flight instead of decoding a second
+     * copy inside a moving, fixed-size destination node.
+     */
+    private function patchPreviewPhotos(): void
+    {
+        $dir = $this->buildPath().'/NativePHP/NativeRender/';
+        if (! is_file($dir.'HeroFlightStore.swift') || ! is_file($dir.'HeroFlightOverlay.swift')) {
+            return;
+        }
+        $capture = <<<'SWIFT'
+                NativeUIImageMorph.shared.show(Array(jumpPhotos.keys))
+                jumpPhotos.removeAll()
+                for ref in matched where ref.hasPrefix("sn-photo-") && incomingNodes[ref]?.type == "image" {
+                    jumpPhotos[ref] = NativeUIImageMorph.shared.onScreen(ref)
+                }
+                NativeUIImageMorph.shared.hide(Array(jumpPhotos.keys))
+        SWIFT;
+        $draw = <<<'SWIFT'
+                if let photo = flight.jumpPhoto {
+                    let radius = arrived ? CGFloat(flight.node.style?.borderRadius ?? 0) : photo.radius
+                    photo.image.resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: rect.width, height: rect.height)
+                        .clipShape(RoundedRectangle(cornerRadius: min(radius, min(rect.width, rect.height) / 2)))
+                } else if flight.node.type == "text", target.width > 0, target.height > 0 {
+        SWIFT;
+        $changes = [
+            'HeroFlightStore.swift' => [
+                '    private var liveFrames:' => "    private var jumpPhotos: [String: NativeUIImageMorph.Drawn] = [:]\n    private var liveFrames:",
+                '        let node: NativeUINode' => "        let jumpPhoto: NativeUIImageMorph.Drawn?\n        let node: NativeUINode",
+                '        hidden = matched' => $capture."\n        hidden = matched",
+                '        flights.removeAll()' => "        NativeUIImageMorph.shared.show(Array(jumpPhotos.keys))\n        jumpPhotos.removeAll()\n        flights.removeAll()",
+                '        flights.append(Flight(' => "        let jumpPhoto = jumpPhotos[ref]\n        flights.append(Flight(",
+                '            node: node,' => "            jumpPhoto: jumpPhoto,\n            node: node,",
+                '        let delay = timedFromTakeOff ?' => "        let timedFromTakeOff = timedFromTakeOff || jumpPhoto != nil\n        let delay = timedFromTakeOff ?",
+                '        hidden.remove(ref)' => "        if jumpPhotos.removeValue(forKey: ref) != nil { NativeUIImageMorph.shared.show([ref]) }\n        hidden.remove(ref)",
+            ],
+            'HeroFlightOverlay.swift' => [
+                '        if flight.node.type == "text", target.width > 0, target.height > 0 {' => $draw,
+            ],
+        ];
+        // In a swap both screens have the same route. A cached lookup would
+        // render the new page underneath itself as the previous page exits.
+        if (is_file($dir.'NativeRootStackRenderer.swift')) {
+            $changes['NativeRootStackRenderer.swift'] = [
+                '        if let cached = coordinator.rootNodeCache[uri] {' => <<<'SWIFT'
+                        if uri == "/supernative" && node.props.getString("current_uri", default: "") == uri {
+                            renderRoot(node, isRoot: isRoot)
+                        } else if let cached = coordinator.rootNodeCache[uri] {
+                SWIFT,
+            ];
+        }
+        foreach ($changes as $file => $edits) {
+            $source = file_get_contents($dir.$file);
+            if (str_contains($source, 'jumpPhoto') || str_contains($source, 'if uri == "/supernative" && node.props')) {
+                continue;
+            }
+            foreach ($edits as $anchor => $replacement) {
+                if (substr_count($source, $anchor) !== 1) {
+                    throw new \RuntimeException("jump-client: check photo transitions in {$file} for this Mobile version.");
+                }
+                $source = str_replace($anchor, $replacement, $source);
+            }
+            file_put_contents($dir.$file, $source);
+        }
+    }
+
     private function patchIos(): int
     {
+        $this->patchPreviewPhotos();
         $this->patchIosProfilePicker();
 
         // This scanner can now receive one-time project credentials. The
@@ -129,7 +231,7 @@ class PatchShellCommand extends NativePluginHookCommand
             return self::SUCCESS;
         }
 
-        $src = file_get_contents($file);
+        $src = $this->patchPreviewTransitions($file);
         // Only a SwiftUI press can authorize one local feedback image. This
         // hook is independent of the pre-existing remote event fork.
         $tap = 'JumpClientFunctions.CapturePreview.recordPress(callbackId, nodeId: nodeId)';
@@ -324,7 +426,7 @@ class PatchShellCommand extends NativePluginHookCommand
             return self::SUCCESS;
         }
 
-        $src = file_get_contents($file);
+        $src = $this->patchPreviewTransitions($file);
 
         // Patch previously installed shells too, before returning for an existing fork.
         $record = 'com.nativephp.jumpclient.JumpClientFunctions.CapturePreview.recordPress(callbackId, nodeId)';
