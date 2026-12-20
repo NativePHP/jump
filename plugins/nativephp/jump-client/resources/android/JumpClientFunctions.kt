@@ -28,6 +28,65 @@ object JumpClientFunctions {
     /** The local PHP preview requests this image before opening the feedback sheet.
      * No storage or screen recording permission, file, or automatic upload is involved.
      */
+    class Dictate(private val activity: FragmentActivity) : BridgeFunction {
+        companion object {
+            private var session = ""
+            private var listening = false
+            private var text = ""
+
+            @Synchronized
+            private fun finish(id: String, transcript: String) {
+                if (id != session) return
+                listening = false
+                text = transcript.take(2000)
+            }
+        }
+
+        override fun execute(parameters: Map<String, Any>): Map<String, Any> {
+            val id = parameters["id"] as? String ?: return emptyMap()
+            if (id.length != 20 || JumpBridgeRelay.isConnected || JumpElementRuntime.isActive ||
+                JumpWebViewSession.isActive || !NativeUIBridge.isActive.value) return emptyMap()
+            synchronized(Companion) {
+                if (parameters["action"] == "start") {
+                    session = id
+                    listening = true
+                    text = ""
+                    activity.runOnUiThread {
+                        try {
+                            val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Describe your app or change")
+                            val contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+                            val key = "jump.voice.$id"
+                            var launcher: androidx.activity.result.ActivityResultLauncher<android.content.Intent>? = null
+                            launcher = activity.activityResultRegistry.register(key, contract) { result ->
+                                val words = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                                finish(id, words?.firstOrNull().orEmpty())
+                                launcher?.unregister()
+                            }
+                            try {
+                                launcher.launch(intent)
+                            } catch (e: Exception) {
+                                launcher.unregister()
+                                finish(id, "")
+                            }
+                        } catch (e: Exception) {
+                            finish(id, "")
+                        }
+                    }
+                }
+                if (id != session) return emptyMap()
+                if (parameters["action"] == "cancel" || parameters["action"] == "stop") finish(id, "")
+                if (listening) return mapOf("state" to "listening")
+                val result = text
+                text = ""
+                session = ""
+                return mapOf("state" to "done", "text" to result)
+            }
+        }
+    }
+
     class CapturePreview(private val activity: FragmentActivity) : BridgeFunction {
         companion object {
             private data class Press(val callback: Int, val node: Int, val screen: Int, val time: Long)

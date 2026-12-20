@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "a7bb9056a7266e79771744f9c1c8813a",
+    "content-hash": "108a806c119f152ffa130eedfe9704e7",
     "packages": [
         {
             "name": "bacon/bacon-qr-code",
@@ -2828,6 +2828,62 @@
                 "symlink": true,
                 "relative": true
             }
+        },
+        {
+            "name": "nativephp/mobile-firebase",
+            "version": "1.1.2",
+            "dist": {
+                "type": "zip",
+                "url": "https://plugins.nativephp.com/dist/nativephp/mobile-firebase/nativephp-mobile-firebase-43b79f0c9a7a32991e74549a48a251f4c1848a05-zip-2d8800.zip",
+                "reference": "43b79f0c9a7a32991e74549a48a251f4c1848a05",
+                "shasum": "3f492750dd7b1023c664a221460953b8c79c0c6a"
+            },
+            "require": {
+                "nativephp/mobile": "*",
+                "php": "^8.2"
+            },
+            "require-dev": {
+                "orchestra/testbench": "^10.0",
+                "pestphp/pest": "^2.7|^3.0|^4.0"
+            },
+            "type": "nativephp-plugin",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "Native\\Mobile\\Providers\\PushNotificationsServiceProvider"
+                    ]
+                },
+                "nativephp": {
+                    "manifest": "nativephp.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Native\\Mobile\\Providers\\": "src/",
+                    "Native\\Mobile\\Events\\PushNotification\\": "src/Events/"
+                }
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Tests\\": "tests/"
+                }
+            },
+            "scripts": {
+                "test": [
+                    "pest"
+                ]
+            },
+            "license": [
+                "proprietary"
+            ],
+            "authors": [
+                {
+                    "name": "NativePHP",
+                    "email": "info@nativephp.com"
+                }
+            ],
+            "description": "Firebase plugin for NativePHP Mobile (Push notifications via FCM/APNs)",
+            "time": "2026-12-10T17:24:15+00:00"
         },
         {
             "name": "nativephp/mobile-geolocation",

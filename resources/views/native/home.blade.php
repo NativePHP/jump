@@ -8,12 +8,15 @@
                     <text class="text-4xl tracking-tight font-medium text-[#FCFBF8]">Your app,</text>
                     <text font="editorial" class="text-[42] text-[#FCFBF8]">live.</text>
                 </row>
-                <text class="w-full text-base text-center text-[#B9B5AE] leading-relaxed pt-3">In SuperNative, choose Preview in Jump and scan the code to open your app here.</text>
+                <text class="w-full text-base text-center text-[#B9B5AE] leading-relaxed pt-3">Sign in to create an app or scan a code to preview one.</text>
 
                 @if ($invalidCode)
                     <text class="w-full text-sm text-center text-[#FFAB79] pt-4">That code didn’t work. Show a new QR code in SuperNative and scan again.</text>
                 @endif
 
+                <pressable @press="myApps" class="w-full py-4 mt-5 rounded-full bg-[#FB995F] items-center">
+                    <text class="font-semibold text-base text-[#17110B]">My apps</text>
+                </pressable>
                 @include('native.home.scan-button')
                 <pressable @press="toggleServers" class="w-full mt-3">
                     <row class="w-full items-center justify-center gap-2 px-3 py-4 rounded-full border border-[#363330]">

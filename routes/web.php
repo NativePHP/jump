@@ -1,6 +1,7 @@
 <?php
 
 use App\NativeComponents\Builds;
+use App\NativeComponents\Companion;
 use App\NativeComponents\Docs;
 use App\NativeComponents\Home;
 use App\NativeComponents\Layouts\AppStackLayout;
@@ -11,6 +12,10 @@ use App\NativeComponents\Videos;
 use Illuminate\Support\Facades\Route;
 
 Route::native('/supernative', SuperNativePreview::class)->name('supernative.preview');
+
+Route::native('/companion', Companion::class)->name('companion');
+Route::native('/companion/{mode}/{uuid}', Companion::class)->name('companion.review');
+Route::native('/companion/{uuid}', Companion::class)->name('companion.app');
 
 Route::native('/', Home::class)->name('home');
 

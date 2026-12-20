@@ -364,6 +364,11 @@ object JumpBridgeRelay {
             return
         }
 
+        if (method == "JumpClient.Dictate" || method.startsWith("PushNotification.") ||
+            (method.startsWith("SecureStorage.") && json.optJSONObject("params")?.optString("key")?.startsWith("jump.companion.") == true)) {
+            sendResponse(requestId, null, "Unavailable to remote sessions")
+            return
+        }
         // Only Jump's own preview can request a screenshot from embedded PHP.
         if (method == "JumpClient.CapturePreview") {
             sendResponse(requestId, null, "Unavailable to remote sessions")

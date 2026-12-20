@@ -19,6 +19,7 @@
         "nativephp/mobile-camera": "^1.0",
         "nativephp/mobile-clipboard": "*",
         "nativephp/mobile-discovery": "*",
+        "nativephp/mobile-firebase": "^1.1",
         "nativephp/mobile-geolocation": "*",
         "nativephp/mobile-local-notifications": "^0.1",
         "nativephp/mobile-media-player": "^1.0",
