@@ -14,15 +14,8 @@
                     <text class="w-full text-base text-[#FFAD7A]">{{ $notice }}</text>
                 @endif
                 @if (!$account)
-                    @if ($code)
-                        <text class="text-base text-[#D5CFC9]">Enter this code in your SuperNative account within five minutes, then return here. Keep the code private.</text>
-                        <text class="text-[36] font-mono text-white">{{ substr($code,0,4).'   '.substr($code,4) }}</text>
-                        <pressable @press="browser" class="py-4 items-center bg-[#FF9959] rounded-full"><text class="text-base font-semibold text-[#18100B]">Open SuperNative</text></pressable>
-                        <pressable @press="refresh" class="py-3 items-center"><text class="text-base text-white">I entered my code</text></pressable>
-                    @else
-                        <text class="text-base text-[#D5CFC9]">Describe an idea, preview your apps and review changes from your assistants.</text>
-                        <pressable @press="startLogin" class="py-4 items-center bg-[#FF9959] rounded-full"><text class="text-base font-semibold text-[#18100B]">Sign in with SuperNative</text></pressable>
-                    @endif
+                    <text class="text-base text-[#D5CFC9]">Sign in through your browser to create apps, open previews and review requests from your assistants.</text>
+                    <pressable @press="startLogin" class="py-4 items-center bg-[#FF9959] rounded-full"><text class="text-base font-semibold text-[#18100B]">Sign in with SuperNative</text></pressable>
                 @elseif ($pending)
                     <text class="text-xl font-semibold text-white">Review before starting</text>
                     <text class="w-full text-base text-[#D5CFC9]">{{ match($pending) {
