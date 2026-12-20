@@ -1,6 +1,6 @@
 # My apps in Jump
 
-Use My apps on the launcher to link a verified SuperNative owner or administrator account. Type the phone code only at app.supernative.app/jump/connect. The secure device store holds the session. Sign out in My apps or revoke access from the browser. Guest QR scanning and development server discovery still work without an account.
+Use My apps on the launcher to link a verified SuperNative owner or administrator account. Choose Sign in with SuperNative, finish the browser login on app.supernative.app, confirm the team and return to Jump. The flow uses a one-time callback and a proof key. Jump stores the temporary verifier and the resulting 90-day Sanctum token through NativePHP SecureStorage. Only the browser handles passwords and two-factor authentication. Sign out in My apps or revoke access from the browser. Guest QR scanning and development server discovery still work without an account.
 
 Dictate uses the operating system speech service. The transcript is editable and requires review before work begins. Type instead when dictation is unavailable. The design preview, saved versions and the mobile builder use the same project UUID. The guest live QR flow remains separate for changes to real data.
 

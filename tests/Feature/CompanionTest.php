@@ -4,6 +4,7 @@ use App\NativeComponents\Companion;
 use App\Support\CompanionApi;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Native\Mobile\Facades\Browser;
 use Native\Mobile\Facades\SecureStorage;
 use Native\Mobile\Testing\Native;
 
@@ -29,17 +30,58 @@ beforeEach(function () {
         'projects' => [$this->appData], 'page' => 1, 'more' => false, 'requests' => []];
 });
 
-test('connect with a browser code and leave the secret out of the rendered screen', function (string $platform) {
+test('browser sign-in returns to My apps with a Sanctum token held only in secure storage', function (string $platform) {
+    $url = null;
+    Browser::shouldReceive('open')->once()->andReturnUsing(function ($destination) use (&$url) {
+        $url = $destination;
+
+        return true;
+    });
+    $token = '123|'.Str::random(48);
     Http::fake([
-        CompanionApi::HOST.'/device' => Http::response(['code' => '12345678', 'token' => str_repeat('t', 64)]),
+        CompanionApi::HOST.'/exchange' => Http::response(['token' => $token]),
         CompanionApi::HOST.'/account*' => Http::response($this->session),
     ]);
-    $screen = Native::visit('/companion', platform: $platform)->assertScreen(Companion::class)
-        ->assertSee('Sign in with SuperNative')->call('startLogin')->assertSee('1234 5678')
-        ->assertDontSee(str_repeat('t', 64))->call('refresh')->assertSee('Saturday Club')
-        ->call('signOut')->assertSee('Signed out of this phone.');
+    Native::visit('/companion', platform: $platform)->assertScreen(Companion::class)
+        ->assertSee('Sign in with SuperNative')->tap('Sign in with SuperNative')->assertDontSee('Enter this code');
+    Http::assertNothingSent();
+    $flow = json_decode($this->store[CompanionApi::FLOW], true);
+    expect($url)->toStartWith(CompanionApi::HOST.'/sign-in?')->not->toContain($flow['verifier']);
+    parse_str(parse_url($url, PHP_URL_QUERY), $params);
+    expect($params['code_challenge'])->toBe(rtrim(strtr(base64_encode(hash('sha256', $flow['verifier'], true)), '+/', '-_'), '='));
+    $code = Str::random(64);
+    $link = '/companion/callback/'.$params['state'].'.'.$code;
+    $screen = Native::visit($link, platform: $platform)->assertSee('Saturday Club')
+        ->assertDontSee($token)->assertDontSee($flow['verifier']);
+    Http::assertSent(fn ($r) => $r->url() === CompanionApi::HOST.'/exchange' && $r['code'] === $code && $r['code_verifier'] === $flow['verifier']);
+    Http::assertSent(fn ($r) => $r->hasHeader('Authorization', 'Bearer '.$token));
+    expect($this->store)->toBe([CompanionApi::KEY => $token]);
+    $screen->call('signOut')->assertSee('Signed out of this phone.');
     expect($this->store)->toBeEmpty();
+    Native::visit($link, platform: $platform)->assertSee('Sign-in expired.');
+    Http::assertSentCount(3);
 })->with(['android', 'ios']);
+
+test('mismatched, cancelled and expired callbacks never send credentials', function () {
+    CompanionApi::start(null, false);
+    $flow = json_decode($this->store[CompanionApi::FLOW], true);
+    Native::visit('/companion/callback/'.Str::random(43).'.'.Str::random(64))->assertSee('different request');
+    Native::visit('/companion/callback/'.$flow['state'].'.cancel')->assertSee('Sign-in cancelled.');
+    expect($this->store)->toBeEmpty();
+    $flow['until'] = time() - 1;
+    $this->store[CompanionApi::FLOW] = json_encode($flow);
+    Native::visit('/companion/callback/'.$flow['state'].'.'.Str::random(64))->assertSee('Sign-in expired.');
+    Http::assertNothingSent();
+    expect($this->store)->toBeEmpty();
+});
+
+test('a rejected exchange cannot leave the device signed in', function () {
+    CompanionApi::start(null, false);
+    $flow = json_decode($this->store[CompanionApi::FLOW], true);
+    Http::fake([CompanionApi::HOST.'/exchange' => Http::response([], 401)]);
+    Native::visit('/companion/callback/'.$flow['state'].'.'.Str::random(64))->assertSee('Could not finish sign-in.');
+    expect($this->store)->toBeEmpty();
+});
 
 test('an expired connection cannot silently open a project', function () {
     $this->store[CompanionApi::KEY] = str_repeat('k', 64);

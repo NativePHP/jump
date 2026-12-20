@@ -27,8 +27,6 @@ class Companion extends NativeComponent
 
     private ?array $release = null;
 
-    private ?string $code = null;
-
     private ?string $notice = null;
 
     private ?string $pending = null;
@@ -53,6 +51,23 @@ class Companion extends NativeComponent
 
     public function mount(): void
     {
+        $callback = $this->param('callback');
+        if (is_string($callback) && $callback !== '') {
+            $this->attempt(function () use ($callback) {
+                $next = Api::finish($callback);
+                if (! $next) {
+                    $this->notice = 'Sign-in cancelled.';
+
+                    return;
+                }
+                $this->target = $next['project'];
+                $this->review = $next['review'];
+            });
+            $this->refresh();
+
+            return;
+        }
+
         $uuid = $this->param('uuid');
         $this->target = is_string($uuid) && Str::isUuid($uuid) ? $uuid : null;
         $this->review = $this->param('mode') === 'review';
@@ -79,7 +94,7 @@ class Companion extends NativeComponent
 
     private function resetAccount(): void
     {
-        $this->account = $this->appInfo = $this->release = $this->pending = $this->target = $this->code = $this->pushHash = null;
+        $this->account = $this->appInfo = $this->release = $this->pending = $this->target = $this->pushHash = null;
         $this->page = 1;
         $this->prompt = '';
         $this->enrolling = false;
@@ -92,18 +107,12 @@ class Companion extends NativeComponent
         $this->attempt(function () {
             $account = Api::account($this->page);
             if (! $account) {
-                $code = Api::pending()['code'] ?? null;
                 if ($this->account) {
                     $this->resetAccount();
                 }
-                if ($this->code && ! $code) {
-                    $this->notice = 'Your code expired. Get another to sign in.';
-                }
-                $this->code = $code;
 
                 return;
             }
-            $this->code = null;
             $this->account = $account;
             if ($this->target) {
                 $uuid = $this->target;
@@ -136,7 +145,7 @@ class Companion extends NativeComponent
             return;
         }
         $busy = $this->appInfo && (in_array($this->appInfo['status'], ['planning', 'generating']) || $this->appInfo['build'] === 'shipping');
-        if (($this->code || $this->account) && time() - $this->lastRefresh >= ($this->code ? 6 : ($busy ? 5 : 25))) {
+        if ($this->account && time() - $this->lastRefresh >= ($busy ? 5 : 25)) {
             $this->refresh();
         }
     }
@@ -145,13 +154,10 @@ class Companion extends NativeComponent
     {
         $this->attempt(function () {
             $this->notice = null;
-            $this->code = Api::start();
+            if (! Browser::open(Api::start($this->target, $this->review))) {
+                throw new \RuntimeException('Could not open your browser. Tap Sign in to try again.');
+            }
         });
-    }
-
-    public function browser(): void
-    {
-        Browser::open(Api::HOST.'/connect');
     }
 
     public function signOut(): void
@@ -362,8 +368,8 @@ class Companion extends NativeComponent
 
     public function render(): View
     {
-        return view('native.companion', ['account' => $this->account, 'appInfo' => $this->appInfo, 'code' => $this->code,
+        return view('native.companion', ['account' => $this->account, 'appInfo' => $this->appInfo,
             'pending' => $this->pending, 'release' => $this->release, 'notice' => $this->notice, 'listening' => (bool) $this->voiceId,
-            'canPush' => config('nativephp.jump_push',false)]);
+            'canPush' => config('nativephp.jump_push', false)]);
     }
 }

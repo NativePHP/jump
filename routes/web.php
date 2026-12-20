@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Route;
 Route::native('/supernative', SuperNativePreview::class)->name('supernative.preview');
 
 Route::native('/companion', Companion::class)->name('companion');
+Route::native('/companion/callback/{callback}', Companion::class)->name('companion.callback');
 Route::native('/companion/{mode}/{uuid}', Companion::class)->name('companion.review');
 Route::native('/companion/{uuid}', Companion::class)->name('companion.app');
 
