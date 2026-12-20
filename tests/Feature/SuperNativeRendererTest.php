@@ -226,3 +226,63 @@ it('preserves dark and light brand art opacity in the native collector', functio
         ->and($dark['props']['dark_opacity'])->toEqual(1)
         ->and($dark['style']['opacity'])->toEqual(0);
 });
+
+it('binds preview zoom to one bounded native area per image and preserves the validated source and tap', function () {
+    $key = '12345678-1234-1234-1234-123456789abc/1234567890abcdef';
+    $this->preview['screens'][1]['nodes'] = [[
+        'type' => 'column', 'project_image' => $key, 'to' => '/s1',
+        'attrs' => ['class' => 'w-20 h-20 object-contain', 'src' => 'file:///private', '_dragEnd' => 'stopPreview'],
+        'gestures' => ['zoom' => true, 'double_tap' => 'zoom', 'long_press' => 'back'],
+    ], [
+        'type' => 'image', 'attrs' => ['src' => 'https://images.unsplash.com/flowers', 'class' => 'w-full h-20'],
+        'gestures' => ['zoom' => true, 'double_tap' => '/s1'],
+    ]];
+    $registry = new CallbackRegistry;
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s2'))->toArray($registry);
+    [$photo, $other] = $tree['children'];
+    foreach ([$photo, $other] as $area) {
+        $bindings = $area['props'];
+        [$image] = $area['children'];
+        expect($area['type'])->toBe('gesture_area')
+            ->and($bindings['bounded'])->toBeTrue()
+            ->and($bindings['pinch-min'])->toEqual(1)
+            ->and($bindings['pinch-initial'])->toEqual(1)
+            ->and($bindings['pinch-max'])->toEqual(4)
+            ->and($image['type'])->toBe('image')
+            ->and($image['props']['scale_sv'])->toBe('__sv:'.$bindings['pinch-id'])
+            ->and($image['props']['translate-x_sv'])->toBe('__sv:'.$bindings['pan-x-id'])
+            ->and($image['props']['translate-y_sv'])->toBe('__sv:'.$bindings['pan-y-id'])
+            ->and($image['on_press'] ?? 0)->toBe(0);
+    }
+    expect($photo['props']['double-tap-zoom'])->toEqual(2)
+        ->and($photo['props'])->not->toHaveKey('on_drag_end')
+        ->and($registry->resolve($photo['props']['on_double_tap'])['args'][2])->toBe('double_tap')
+        ->and($photo['children'][0]['props']['src'])->toBe('https://app.supernative.app/jump/assets/'.$key)
+        ->and($photo['children'][0]['props']['fit'])->toBe(1)
+        ->and($registry->resolve($photo['on_press']))->toBe(['method' => 'go', 'args' => ['/s1']])
+        ->and($registry->resolve($photo['on_long_press'])['args'][2])->toBe('long_press')
+        ->and($other['props']['pinch-id'])->not->toBe($photo['props']['pinch-id'])
+        ->and($other['props'])->not->toHaveKey('double-tap-zoom')
+        ->and($registry->resolve($other['props']['on_double_tap'])['args'][2])->toBe('double_tap')
+        ->and(json_encode([$tree, $registry->expressions()]))->not->toContain('stopPreview', 'file:///private');
+});
+
+it('rejects unsafe gesture data before rendering any screen', function (array $node) {
+    $this->preview['screens'][1]['nodes'] = [$node];
+    expect(fn () => SuperNativeRenderer::validate($this->preview))->toThrow(InvalidArgumentException::class);
+})->with([
+    'callback' => [['type' => 'text', 'gestures' => ['long_press' => "back');sendAction('"]]],
+    'arbitrary native event' => [['type' => 'column', 'gestures' => ['_dragEnd' => 'back']]],
+    'remote link' => [['type' => 'row', 'gestures' => ['double_tap' => 'https://example.test']]],
+    'missing screen' => [['type' => 'icon', 'gestures' => ['double_tap' => '/s99']]],
+    'live action in saved frame' => [['type' => 'text', 'gestures' => ['long_press' => 'action:23']]],
+    'gesture list' => [['type' => 'column', 'gestures' => ['back']]],
+    'malformed object' => [['type' => 'column', 'gestures' => 'back']],
+    'array destination' => [['type' => 'column', 'gestures' => ['double_tap' => ['to' => '/s1']]]],
+    'bad swipe' => [['type' => 'column', 'children' => [['type' => 'column']], 'gestures' => ['swipe_left' => 'stopPreview']]],
+    'zoom on a text' => [['type' => 'text', 'gestures' => ['double_tap' => 'zoom']]],
+    'unbounded zoom' => [['type' => 'image', 'attrs' => ['src' => 'https://images.unsplash.com/a'], 'gestures' => ['zoom' => 50]]],
+    'image tap injection' => [['type' => 'image', 'attrs' => ['src' => 'https://images.unsplash.com/a'], 'gestures' => ['zoom' => true], 'to' => 'sendAction']],
+    'scroll view gesture' => [['type' => 'scroll_view', 'gestures' => ['long_press' => 'back']]],
+    'control gesture' => [['type' => 'text', 'control' => ['id' => 1, 'kind' => 'input', 'limit' => 5, 'group' => str_repeat('a', 16)], 'gestures' => ['long_press' => 'back']]],
+]);
