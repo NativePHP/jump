@@ -8,6 +8,30 @@ use RuntimeException;
 // The SuperNative association must coexist with that host on every rebuild.
 trait PatchesPreviewLinks
 {
+    /** The browser hands a one-use sign-in code to the router. Keep both URLs out of debug logs. */
+    private function removeSignInUrlLogs(): void
+    {
+        $files = $this->isIos() ? [
+            '/NativePHP/Bridge/Plugins/Browser/BrowserFunctions.swift',
+            '/NativePHP/DeepLinkRouter.swift',
+        ] : ['/app/src/nativephp/kotlin/com/nativephp/browser/BrowserFunctions.kt'];
+
+        foreach ($files as $relative) {
+            $file = $this->buildPath().$relative;
+            if (! is_file($file)) {
+                continue;
+            }
+            $source = file_get_contents($file);
+            $safe = preg_replace([
+                '/^[ \t]*(?:print|DebugLogger\.shared\.log)\("[^\n]*\\\\\((?:callbackURL\.absoluteString|urlString|url|route|path|newURLString|pendingURL)\)[^\n]*\n/m',
+                '/^[ \t]*Log\.d\("Browser\.OpenAuth",[^\n]*\$url\b[^\n]*\n/m',
+            ], '', $source);
+            if ($safe !== null && $safe !== $source) {
+                file_put_contents($file, $safe);
+            }
+        }
+    }
+
     private function addIosPreviewDomain(): void
     {
         $file = $this->buildPath().'/NativePHP/NativePHP.entitlements';

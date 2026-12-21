@@ -34,7 +34,7 @@ beforeEach(function () {
 
 test('browser sign-in returns to My apps with a Sanctum token held only in secure storage', function (string $platform) {
     $url = null;
-    Browser::shouldReceive('open')->once()->andReturnUsing(function ($destination) use (&$url) {
+    Browser::shouldReceive('auth')->once()->andReturnUsing(function ($destination) use (&$url) {
         $url = $destination;
 
         return true;
@@ -96,7 +96,7 @@ test('an expired connection cannot silently open a project', function () {
 });
 
 test('an HTTPS preview opens the requested design after sign-in without a second tap', function (string $platform, string $session) {
-    Browser::shouldReceive('open')->once()->andReturn(true);
+    Browser::shouldReceive('auth')->once()->andReturn(true);
     $token = '67|'.Str::random(48);
     $ticket = Str::random(64);
     $tickets = Http::sequence();
@@ -328,3 +328,16 @@ test('manual refresh and alert changes give feedback, background polls and local
         ->tap('Turn off preview alerts')->assertSee('Updating alerts')->wait()->assertMissingElement('activity_indicator');
     Http::assertSentCount(3);
 })->with(['android', 'ios']);
+
+test('sign-in uses the platform authentication session and never falls back to an ordinary open', function (string $platform) {
+    $bridge = Native::fakeBridge()->respondTo('Browser.OpenAuth', ['success' => false]);
+    $screen = Native::visit('/companion', platform: $platform)
+        ->tap('Sign in with SuperNative')->assertSee('Opening sign-in')->wait()
+        ->assertNativeCalled('Browser.OpenAuth', fn ($payload) => str_starts_with($payload['url'], CompanionApi::HOST.'/sign-in?'))
+        ->assertNativeNotCalled('Browser.Open')->assertSee('Could not start sign-in.')
+        ->assertMissingElement('activity_indicator');
+    $bridge->respondTo('Browser.OpenAuth', ['success' => true]);
+    $screen->tap('Sign in with SuperNative')->wait()->assertNativeCalledTimes('Browser.OpenAuth', 2)
+        ->assertNativeNotCalled('Browser.Open')->assertDontSee('Could not start sign-in.');
+    Http::assertNothingSent();
+})->with(['ios', 'android']);

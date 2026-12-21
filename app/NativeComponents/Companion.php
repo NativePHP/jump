@@ -174,8 +174,10 @@ class Companion extends NativeComponent
     {
         $this->attempt(function () {
             $this->notice = null;
-            if (! Browser::open(Api::start($this->target, $this->review))) {
-                throw new \RuntimeException('Could not open your browser. Tap Sign in to try again.');
+            // On iOS the authentication session delivers the callback to
+            // Jump even when a development app also registers jump://.
+            if (! Browser::auth(Api::start($this->target, $this->review))) {
+                throw new \RuntimeException('Could not start sign-in. Tap Sign in to try again.');
             }
         });
     }
