@@ -31,6 +31,8 @@ class Companion extends NativeComponent
 
     private ?string $pending = null;
 
+    private ?string $panel = null;
+
     private ?string $target = null;
 
     private bool $review = false;
@@ -101,9 +103,12 @@ class Companion extends NativeComponent
 
     private function resetAccount(): void
     {
+        $this->panel = null;
         $this->account = $this->appInfo = $this->release = $this->pending = $this->target = $this->pushHash = null;
         $this->page = 1;
         $this->prompt = '';
+        $this->requestId = $this->idea = null;
+        $this->guided = $this->review = false;
         $this->enrolling = false;
         $this->cancelVoice();
     }
@@ -129,7 +134,7 @@ class Companion extends NativeComponent
                     $this->review = false;
                     $this->reviewRelease();
                 } else {
-                    $this->openPreview();
+                    $this->openPreview($uuid);
                 }
             } elseif ($this->appInfo) {
                 $this->appInfo = Api::call('GET', '/apps/'.$this->appInfo['id']);
@@ -220,10 +225,45 @@ class Companion extends NativeComponent
         if (Str::isUuid($id)) {
             $this->attempt(function () use ($id) {
                 $this->appInfo = Api::call('GET', '/apps/'.$id);
+                $this->panel = null;
                 $this->notice = $this->pending = null;
                 $this->prompt = '';
             });
         }
+    }
+
+    public function quickPreview(string $id): void
+    {
+        if (! Str::isUuid($id) || $this->appInfo || ! $this->account) {
+            return;
+        }
+        $project = collect($this->account['projects'])->firstWhere('id', $id);
+        if ($project && $project['preview']) {
+            $this->notice = null;
+            $this->attempt(fn () => $this->openPreview($id));
+        }
+    }
+
+    public function showPanel(string $panel): void
+    {
+        if (! $this->account || $this->pending || $this->release) {
+            return;
+        }
+        $available = $this->appInfo ? ['edit', 'history', 'build', 'activity', 'growth'] : ['create', 'requests', 'account'];
+        if (! in_array($panel, $available, true)) {
+            return;
+        }
+        $this->notice = null;
+        $this->panel = $panel;
+    }
+
+    public function connections(): void
+    {
+        $this->attempt(function () {
+            if (! Browser::open(Api::HOST.'/connect')) {
+                throw new \RuntimeException('Could not open SuperNative in your browser.');
+            }
+        });
     }
 
     public function nextPage(int $delta): void
@@ -237,25 +277,40 @@ class Companion extends NativeComponent
         if (! $this->appInfo) {
             return;
         }
-        $this->attempt(fn () => $this->openPreview($version));
+        $this->attempt(fn () => $this->openPreview($this->appInfo['id'], $version));
     }
 
-    private function openPreview(int $version = 0): void
+    private function openPreview(string $id, int $version = 0): void
     {
-        $result = Api::call('POST', '/apps/'.$this->appInfo['id'].'/preview', $version ? ['version' => $version] : []);
+        $result = Api::call('POST', '/apps/'.$id.'/preview', $version ? ['version' => $version] : []);
         app()->instance('jump.pending-supernative', $result['ticket']);
         $this->navigate('/supernative');
     }
 
     public function confirm(string $action): void
     {
+        if ($action === 'idea' && mb_strlen(trim($this->prompt)) < 8) {
+            $this->notice = 'Describe your idea in at least 8 characters.';
+
+            return;
+        }
+        if ($action === 'edit' && trim($this->prompt) === '') {
+            $this->notice = 'Describe the change you want to make.';
+
+            return;
+        }
         $this->notice = null;
         $this->pending = $action;
     }
 
     public function cancel(): void
     {
-        $this->pending = $this->release = null;
+        if ($this->pending) {
+            $this->pending = null;
+
+            return;
+        }
+        $this->release = null;
     }
 
     public function submit(): void
@@ -316,8 +371,11 @@ class Companion extends NativeComponent
         if (isset($result['review'])) {
             $this->notice = 'Review the proposed change and credit cost below.';
             $this->appInfo = null;
+            $this->panel = 'requests';
         } elseif (isset($result['id'])) {
+            $this->prompt = '';
             $this->appInfo = Api::call('GET', '/apps/'.$result['id']);
+            $this->panel = $this->panel === 'growth' ? 'growth' : null;
         }
         $this->refresh();
     }
@@ -325,11 +383,20 @@ class Companion extends NativeComponent
     public function leave(): void
     {
         $this->cancelVoice();
+        $this->notice = null;
+        if ($this->pending || $this->release) {
+            $this->cancel();
+
+            return;
+        }
+        if ($this->panel) {
+            $this->panel = null;
+
+            return;
+        }
         if ($this->appInfo) {
             $this->appInfo = null;
             $this->prompt = '';
-            $this->notice = null;
-            $this->cancel();
             $this->refresh();
         } else {
             $this->navigate('/');
@@ -378,7 +445,15 @@ class Companion extends NativeComponent
 
     public function render(): View
     {
+        $screen = match (true) {
+            ! $this->account => 'login',
+            $this->pending !== null => 'confirm',
+            $this->release !== null => 'release',
+            default => $this->panel ?? ($this->appInfo ? 'project' : 'library'),
+        };
+
         return view('native.companion', ['account' => $this->account, 'appInfo' => $this->appInfo,
+            'screen' => $screen, 'panel' => $this->panel,
             'pending' => $this->pending, 'release' => $this->release, 'notice' => $this->notice, 'listening' => (bool) $this->voiceId,
             'canPush' => config('nativephp.jump_push', false)]);
     }

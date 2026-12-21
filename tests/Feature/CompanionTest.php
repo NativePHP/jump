@@ -57,7 +57,9 @@ test('browser sign-in returns to My apps with a Sanctum token held only in secur
     Http::assertSent(fn ($r) => $r->url() === CompanionApi::HOST.'/exchange' && $r['code'] === $code && $r['code_verifier'] === $flow['verifier']);
     Http::assertSent(fn ($r) => $r->hasHeader('Authorization', 'Bearer '.$token));
     expect($this->store)->toBe([CompanionApi::KEY => $token]);
-    $screen->call('signOut')->assertSee('Signed out of this phone.');
+    $screen->tap('New app')->set('prompt', 'Draft for this team')->set('guided', true)
+        ->tap('companion-back')->tap('account')->tap('Sign out')
+        ->assertSee('Signed out of this phone.')->assertSet('prompt', '')->assertSet('guided', false);
     expect($this->store)->toBeEmpty();
     Native::visit($link, platform: $platform)->assertSee('Sign-in expired.');
     Http::assertSentCount(3);
@@ -143,9 +145,10 @@ test('app list supports review and read-only version previews', function () {
         CompanionApi::HOST.'/account*' => Http::response($this->session),
         CompanionApi::HOST.'/claim' => Http::response([], 410),
     ]);
-    Native::visit('/companion')->assertSee('Create app')->call('openApp', $this->id)
-        ->assertSee('Open preview')->assertSee('Version history')->call('confirm', 'build')->assertSee('Confirm')
-        ->call('cancel')->call('preview', 2);
+    Native::visit('/companion')->assertSee('New app')->tap('Saturday Club')
+        ->assertSee('Open preview')->assertSee('Version history')->assertDontSee('New roster')
+        ->tap('Build and release')->tap('Review build and deployment')->assertSee('Confirm')
+        ->tap('Cancel')->tap('companion-back')->tap('Version history')->tap('New roster');
     Http::assertSent(fn ($r) => $r->url() === CompanionApi::HOST.'/account/apps/'.$this->id.'/preview' && $r['version'] === 2);
 });
 
@@ -162,7 +165,7 @@ test('tap from a closed app resolves a fresh device ticket and does not auto-app
     Http::assertNotSent(fn ($r) => str_contains($r->url(), '/action'));
 });
 
-test('the creator can dictate, review, and start a project by tapping the actual controls', function (string $os) {
+test('the creator can dictate, review, and start a project by tapping the actual controls', function (string $os, bool $guided) {
     $this->store[CompanionApi::KEY] = str_repeat('k', 64);
     Native::fakeBridge()->respondTo('JumpClient.Dictate', ['state' => 'done', 'text' => 'Run a weekly club']);
     Http::fake([
@@ -172,12 +175,14 @@ test('the creator can dictate, review, and start a project by tapping the actual
     ]);
     $screen = Native::visit('/companion', platform: $os)
         ->assertDontSee('Notify me when previews are ready')
+        ->assertDontSee('Dictate')->tap('New app')->assertSee('Review plan before design')
+        ->assertSet('guided', false)->set('guided', $guided)
         ->tap('Dictate')->assertSet('prompt', 'Run a weekly club')
         ->tap('Create app')->assertSee('Review before starting');
     Http::assertNotSent(fn ($r) => $r->method() === 'POST');
     $screen->tap('Confirm')->assertSee('Open preview');
-    Http::assertSent(fn ($r) => $r->method() === 'POST' && $r['mode'] === 'auto' && $r['prompt'] === 'Run a weekly club' && $r['price'] === 5);
-})->with(['android', 'ios']);
+    Http::assertSent(fn ($r) => $r->method() === 'POST' && $r['mode'] === ($guided ? 'guided' : 'auto') && $r['prompt'] === 'Run a weekly club' && $r['price'] === 5);
+})->with(['android', 'ios'])->with([true, false]);
 
 test('approval buttons act on the displayed request, even if the inbox order changes', function () {
     $this->store[CompanionApi::KEY] = str_repeat('k', 64);
@@ -185,7 +190,7 @@ test('approval buttons act on the displayed request, even if the inbox order cha
     $this->session['requests'] = [['id' => $id, 'action' => 'edit', 'description' => 'Change roster']];
     Http::fake([CompanionApi::HOST.'/account/requests/'.$id => Http::response(['declined' => true]),
         CompanionApi::HOST.'/account*' => Http::response($this->session)]);
-    Native::visit('/companion')->tap('Decline');
+    Native::visit('/companion')->assertDontSee('Decline')->tap('Approvals')->tap('Decline');
     Http::assertSent(fn ($r) => $r->url() === CompanionApi::HOST.'/account/requests/'.$id && $r['approve'] === false);
 });
 
@@ -197,6 +202,74 @@ test('a release deep link only reviews the destination until explicitly confirme
         CompanionApi::HOST.'/account/apps/'.$this->id => Http::response($this->appData),
         CompanionApi::HOST.'/account*' => Http::response($this->session),
     ]);
-    Native::visit('/companion/review/'.$this->id)->tap('TestFlight')->assertSee('Review before starting')->tap('Cancel');
+    Native::visit('/companion/review/'.$this->id)->tap('TestFlight')->assertSee('Review before starting')
+        ->tap('Cancel')->assertSee('TestFlight')->tap('Close review')->assertSee('Open preview');
     Http::assertNotSent(fn ($r) => ($r->data()['action'] ?? null) === 'release');
+});
+
+test('the library separates launching a ready preview from managing projects', function (string $os) {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    $other = (string) Str::uuid();
+    $this->session['projects'][] = array_merge($this->appData, ['id' => $other, 'name' => 'Weekday Club',
+        'preview' => false, 'status' => 'generating', 'finished' => 1]);
+    Http::fake([
+        CompanionApi::HOST.'/account/apps/'.$this->id.'/preview' => Http::response(['ticket' => str_repeat('c', 64)]),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    Native::visit('/companion', platform: $os)
+        ->assertSee('Preview ready')->assertSee('Designing')->assertSee('1/3 screens')
+        ->assertDontSee('Dictate')->assertDontSee('Sign out')->assertDontSee('Devices and AI assistants')
+        ->assertDontSee('Preview Weekday Club')->assertDontSee('Version history')
+        ->call('quickPreview', $other)->assertNoNavigation()
+        ->tap('preview-'.$this->id)->assertNavigatedTo('/supernative');
+    Http::assertSentCount(2);
+    Http::assertSent(fn ($r) => $r->method() === 'POST' && $r->url() === CompanionApi::HOST.'/account/apps/'.$this->id.'/preview');
+})->with(['ios', 'android']);
+
+test('editing and reviewing are separate steps and back preserves the draft', function (string $os) {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    Http::fake([
+        CompanionApi::HOST.'/account/apps/'.$this->id => Http::response($this->appData),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    Native::visit('/companion', platform: $os)->tap('Saturday Club')
+        ->assertSee('Open preview')->assertDontSee('Review edit')->assertDontSee('Review store builds')
+        ->tap('Edit design')->tap('Review edit')->assertSee('Describe the change')
+        ->set('prompt', 'Make the icons orange')->tap('Review edit')->assertSee('Review before starting')
+        ->call('onBackPressed')->assertSet('prompt', 'Make the icons orange')->assertSee('Review edit')
+        ->tap('companion-back')->assertSee('Open preview')->assertDontSee('Dictate')
+        ->tap('Activity')->assertSee('Connect daily reports')->tap('companion-back')
+        ->tap('First users')->assertSee('Suggest a growth experiment')
+        ->tap('companion-back')->tap('companion-back')->tap('New app')->assertSet('prompt', '')
+        ->tap('Create app')->assertSee('at least 8 characters')->assertDontSee('Confirm');
+    Http::assertNotSent(fn ($r) => $r->method() === 'POST');
+})->with(['ios', 'android']);
+
+test('a proposed change needing a second approval takes the owner straight to the inbox', function () {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    $request = (string) Str::uuid();
+    $this->session['requests'] = [['id' => $request, 'action' => 'confirm_edit', 'description' => 'Redraw the home screen for 1 credit']];
+    Http::fake([
+        CompanionApi::HOST.'/account/apps/'.$this->id.'/action' => Http::response(['review' => $request]),
+        CompanionApi::HOST.'/account/apps/'.$this->id => Http::response($this->appData),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    Native::visit('/companion')->tap('Saturday Club')->tap('Edit design')
+        ->set('prompt', 'Redraw the home screen')->tap('Review edit')->tap('Confirm')
+        ->assertSee('Approvals')->assertSee('Redraw the home screen for 1 credit')->assertSee('Decline')
+        ->tap('companion-back')->assertSee('Saturday Club')->assertDontSee('Decline');
+    Http::assertNotSent(fn ($r) => str_contains($r->url(), '/requests/'));
+});
+
+test('the account page opens the connections portal and empty pages stay navigable', function () {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    Browser::shouldReceive('open')->once()->with(CompanionApi::HOST.'/connect')->andReturn(true);
+    Http::fake([CompanionApi::HOST.'/account*' => Http::sequence()
+        ->push(array_merge($this->session, ['more' => true]))
+        ->push(array_merge($this->session, ['page' => 2, 'projects' => []]))
+        ->push(array_merge($this->session, ['projects' => []]))]);
+    Native::visit('/companion')->tap('account')->assertSee('Sign out')->assertDontSee('Saturday Club')
+        ->assertDontSee('Notify me when previews are ready')->tap('Devices and AI assistants')
+        ->tap('companion-back')->tap('More apps')->assertSee('No more apps')
+        ->tap('Previous')->assertSee('No apps yet')->tap('New app')->assertSee('Create app');
 });
