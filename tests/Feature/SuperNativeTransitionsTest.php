@@ -199,7 +199,7 @@ it('patches only same-route local preview navigation for native chrome and survi
 it('keeps the visible photo in flight while a live screen loads its replacement', function () {
     $build = sys_get_temp_dir().'/jump-flight-'.bin2hex(random_bytes(10));
     $folder = '/NativePHP/NativeRender/';
-    $files = ['HeroFlightStore.swift', 'HeroFlightOverlay.swift', 'NativeRootStackRenderer.swift'];
+    $files = ['HeroFlightStore.swift', 'HeroFlightOverlay.swift', 'NativeRootStackRenderer.swift', 'NodeHeroModifier.swift'];
     try {
         File::ensureDirectoryExists($build.$folder);
         foreach ($files as $file) {
@@ -215,6 +215,8 @@ it('keeps the visible photo in flight while a live screen loads its replacement'
             ->and($store)->toContain('NativeUIImageMorph.shared.hide(Array(jumpPhotos.keys))', 'NativeUIImageMorph.shared.show([ref])')
             ->and(File::get($build.$folder.$files[2]))->toContain('if uri == "/supernative" && node.props', 'renderRoot(node, isRoot: isRoot)')
             ->and(substr_count($view, 'photo.image.resizable()'))->toBe(1)
+            ->and(substr_count($view, 'flight.ref.hasPrefix("project-icon-")'))->toBe(1)
+            ->and(substr_count(File::get($build.$folder.$files[3]), '.animation(nil, value: store.hidden.contains(ref))'))->toBe(1)
             ->and($view)->toContain('NodeView(node: flight.node)');
     } finally {
         File::deleteDirectory($build);

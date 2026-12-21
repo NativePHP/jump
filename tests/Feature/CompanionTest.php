@@ -244,7 +244,7 @@ test('editing and reviewing are separate steps and back preserves the draft', fu
         ->tap('companion-back')->assertSee('Open preview')->assertDontSee('Dictate')
         ->tap('Activity')->assertSee('Connect daily reports')->tap('companion-back')
         ->tap('First users')->assertSee('Suggest a growth experiment')
-        ->tap('companion-back')->tap('companion-back')->assertElement('activity_indicator')->wait()->tap('New app')->assertSet('prompt', '')
+        ->tap('companion-back')->tap('companion-back')->assertMissingElement('activity_indicator')->tap('New app')->assertSet('prompt', '')
         ->tap('Create app')->assertSee('at least 8 characters')->assertDontSee('Confirm');
     Http::assertNotSent(fn ($r) => $r->method() === 'POST');
 })->with(['ios', 'android']);
@@ -341,3 +341,88 @@ test('sign-in uses the platform authentication session and never falls back to a
         ->assertNativeNotCalled('Browser.Open')->assertDontSee('Could not start sign-in.');
     Http::assertNothingSent();
 })->with(['ios', 'android']);
+
+test('the tapped project keeps its identity in both directions and back does not wait on a request', function (string $os) {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    Http::fake([
+        CompanionApi::HOST.'/account/apps/'.$this->id => Http::response([...$this->appData, 'screens' => 6]),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    $screen = Native::visit('/companion', platform: $os);
+    $checkIdentity = function () use ($screen) {
+        $screen->assertElement('column', fn ($node) => ($node['props']['ref'] ?? '') === 'project-icon-'.$this->id)
+            ->assertSee('Saturday Club');
+    };
+    $checkIdentity();
+    $screen->tap('Saturday Club')->assertSee('Opening Saturday Club')->assertNativeNotCalled('NativeUI.Transition.Set')
+        ->wait()->assertSee('Open preview')->assertNativeCalled('NativeUI.Transition.Set', fn ($p) => $p['type'] === 'morph');
+    $checkIdentity();
+    $screen->tap('Version history')->assertSee('New roster')->pressBack()->assertSee('Open preview')
+        ->tap('companion-back')->assertMissingElement('activity_indicator')->assertSee('6 screens')->assertNoNavigation();
+    Http::assertSentCount(2);
+    $screen->firePoll('tick')->assertSee('3 screens');
+    Http::assertSentCount(3);
+    expect(array_column(array_column($screen->callsTo('NativeUI.Transition.Set'), 'params'), 'type'))
+        ->toBe(['morph', 'slide_from_right', 'slide_from_left', 'morph']);
+})->with(['ios', 'android']);
+
+test('composing and confirming move up and down without animating typing, errors, refreshes or retries', function (string $os) {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    Http::fake([
+        CompanionApi::HOST.'/account/apps/'.$this->id => Http::response([], 404),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    $screen = Native::visit('/companion', platform: $os)
+        ->tap('refresh')->wait()->firePoll('tick')
+        ->tap('Saturday Club')->wait()->assertSee('unavailable')->assertNativeNotCalled('NativeUI.Transition.Set')
+        ->tap('New app')->tap('Create app')->assertSee('at least 8 characters')
+        ->set('prompt', 'Plan a club trip')->tap('Create app')->tap('Cancel')
+        ->assertSet('prompt', 'Plan a club trip')->pressBack()->assertSee('New app')
+        ->tap('account')->tap('Sign out')->wait()->assertSee('Sign in with SuperNative');
+    expect(array_column(array_column($screen->callsTo('NativeUI.Transition.Set'), 'params'), 'type'))
+        ->toBe(['slide_from_bottom', 'slide_from_bottom', 'slide_to_bottom', 'slide_to_bottom', 'slide_from_right', 'fade']);
+})->with(['ios', 'android']);
+
+test('a failed page request stays put and retry moves one page, then previous reverses it', function () {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    Http::fake([CompanionApi::HOST.'/account*' => Http::sequence()
+        ->push([...$this->session, 'more' => true])->pushStatus(429)
+        ->push([...$this->session, 'page' => 2, 'projects' => []])->push($this->session)]);
+    $screen = Native::visit('/companion')->tap('More apps')->wait()->assertSee('Page 1')
+        ->assertNativeNotCalled('NativeUI.Transition.Set')->tap('More apps')->wait()->assertSee('Page 2')
+        ->tap('Previous')->wait()->assertSee('Saturday Club');
+    Http::assertNotSent(fn ($r) => $r['page'] == 3);
+    expect(array_column(array_column($screen->callsTo('NativeUI.Transition.Set'), 'params'), 'type'))
+        ->toBe(['slide_from_right', 'slide_from_left']);
+});
+
+test('preview dismissal restores the exact project before polling and the launcher is popped to once', function () {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    Http::fake([
+        CompanionApi::HOST.'/account/apps/'.$this->id.'/preview' => Http::response(['ticket' => str_repeat('a', 64)]),
+        CompanionApi::HOST.'/account/apps/'.$this->id => Http::response($this->appData),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+        CompanionApi::HOST.'/claim' => Http::response([], 410),
+    ]);
+    // Use the harness's flow stack. A forced platform treats each test route as a device root.
+    $project = Native::visit('/')->tap('My apps')->wait()->follow()
+        ->tap('Saturday Club')->wait()->tap('Open preview')->wait()
+        ->assertTransition('slide_from_bottom')->follow()->tap('Return to Jump')
+        ->assertTransition('slide_to_bottom')->goBack()->assertSee('Open preview')->assertMissingElement('activity_indicator');
+    Http::assertSentCount(4);
+    $project->pressBack()->assertSee('New app')->pressBack()->assertWentBack()
+        ->assertTransition('slide_from_left')->goBack()->assertSee('Nearby servers');
+});
+
+test('buttons keep the previous screen while loading and cold links still get a placeholder', function () {
+    $bridge = Native::fakeBridge();
+    Native::visit('/companion')->assertSee('Sign in with SuperNative')
+        ->tap('companion-back')->assertReplacedWith('/')->assertTransition('slide_from_left');
+    expect(json_encode($bridge->publishes[0]))->toContain('activity_indicator');
+
+    $home = Native::visit('/')->tap('My apps')->wait();
+    $count = count($bridge->publishes);
+    $home->follow()->assertSee('Sign in with SuperNative');
+    expect($bridge->publishes)->toHaveCount($count + 1);
+    expect(json_encode($bridge->lastPublish()))->not->toContain('activity_indicator');
+});

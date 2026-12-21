@@ -46,6 +46,8 @@ it('paints only the active preview at the iOS host and preserves the view hierar
         ->and($source)->toContain('if nativeUIBridge.isActive, let root = nativeUIBridge.currentTree?.root')
         ->toContain('JumpHeaderPaint.rgb(in: root, dark: colorScheme == .dark)')
         ->toContain('.allowsHitTesting(false)')
+        ->toContain('.allowsHitTesting(!screen.isOutgoing)', '.accessibilityHidden(screen.isOutgoing)')
+        ->toMatch('/\.compositingGroup\(\)\s+\.transition\(nativeScreenTransition/')
         ->toContain('HeroFlightOverlay()');
     $this->artisan('native:jump-client:patch-shell', $this->patchOptions)->assertSuccessful();
     expect(File::get($content))->toBe($source);

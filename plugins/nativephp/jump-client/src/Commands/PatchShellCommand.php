@@ -214,6 +214,7 @@ class PatchShellCommand extends NativePluginHookCommand
     private function patchIos(): int
     {
         $this->patchPreviewPhotos();
+        $this->patchProjectIcons();
         $this->patchIosProfilePicker();
 
         // This scanner can now receive one-time project credentials. The

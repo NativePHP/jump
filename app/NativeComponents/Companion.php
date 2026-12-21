@@ -10,6 +10,7 @@ use Native\Mobile\Attributes\Lazy;
 use Native\Mobile\Attributes\On;
 use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\NativeComponent;
+use Native\Mobile\Edge\Transition;
 use Native\Mobile\Events\PushNotification\TokenGenerated;
 use Native\Mobile\Facades\Browser;
 use Native\Mobile\Facades\PushNotifications;
@@ -47,6 +48,10 @@ class Companion extends NativeComponent
     private int $lastRefresh = 0;
 
     private int $page = 1;
+
+    private ?string $lastScreen = null;
+
+    private int $lastPage = 1;
 
     private ?string $requestId = null;
 
@@ -86,7 +91,14 @@ class Companion extends NativeComponent
 
     public function onResume(): void
     {
-        $this->refresh();
+        // The router owns the return from a preview. Paint the saved screen
+        // immediately and let its next poll refresh it after the dismissal.
+        $this->lastScreen = null;
+        if ($this->account) {
+            $this->lastRefresh = 0;
+        } else {
+            $this->refresh();
+        }
     }
 
     private function attempt(callable $run): void
@@ -278,8 +290,9 @@ class Companion extends NativeComponent
 
     public function nextPage(int $delta): void
     {
-        $this->page = max(1, $this->page + ($delta > 0 ? 1 : -1));
+        $this->page = max(1, ($this->account['page'] ?? 1) + ($delta > 0 ? 1 : -1));
         $this->refresh();
+        $this->page = $this->account['page'] ?? 1;
     }
 
     public function preview(int $version = 0): void
@@ -295,7 +308,7 @@ class Companion extends NativeComponent
     {
         $result = Api::call('POST', '/apps/'.$id.'/preview', $version ? ['version' => $version] : []);
         app()->instance('jump.pending-supernative', $result['ticket']);
-        $this->navigate('/supernative');
+        $this->navigate('/supernative', ['fromButton' => $this->buttons?->busy() === true], Transition::SlideFromBottom);
     }
 
     public function confirm(string $action): void
@@ -406,11 +419,20 @@ class Companion extends NativeComponent
             return;
         }
         if ($this->appInfo) {
+            // Returning to the loaded page should never wait on a round trip.
+            foreach ($this->account['projects'] as $index => $item) {
+                if ($item['id'] === $this->appInfo['id']) {
+                    $this->account['projects'][$index] = array_intersect_key($this->appInfo, $item) + $item;
+                    break;
+                }
+            }
             $this->appInfo = null;
             $this->prompt = '';
-            $this->refresh();
+            $this->lastRefresh = 0;
+        } elseif ($this->data('fromButton')) {
+            $this->back(Transition::SlideFromLeft);
         } else {
-            $this->navigate('/');
+            $this->replace('/', transition: Transition::SlideFromLeft);
         }
     }
 
@@ -454,6 +476,39 @@ class Companion extends NativeComponent
         }
     }
 
+    /** The companion's pages share one route. Only animate a change of destination. */
+    private function stagePageChange(string $screen): void
+    {
+        if ($this->hasNavigationIntent()) {
+            return;
+        }
+        $from = $this->lastScreen;
+        $page = $this->account['page'] ?? 1;
+        $previousPage = $this->lastPage;
+        $this->lastScreen = $screen;
+        $this->lastPage = $page;
+        if ($from === null || ($from === $screen && ($screen !== 'library' || $previousPage === $page))) {
+            return;
+        }
+
+        $modal = ['create', 'edit', 'release', 'confirm'];
+        $transition = match (true) {
+            $from === 'login', $screen === 'login' => Transition::Fade,
+            $from === $screen => $page > $previousPage ? Transition::SlideFromRight : Transition::SlideFromLeft,
+            $from === 'library' && $screen === 'project',
+            $from === 'project' && $screen === 'library' => Transition::Morph,
+            $screen === 'confirm' => Transition::SlideFromBottom,
+            in_array($from, $modal, true) => Transition::SlideToBottom,
+            in_array($screen, $modal, true) => Transition::SlideFromBottom,
+            $screen === 'library', $screen === 'project' && $from !== 'requests' => Transition::SlideFromLeft,
+            default => Transition::SlideFromRight,
+        };
+
+        if (function_exists('nativephp_call')) {
+            nativephp_call('NativeUI.Transition.Set', json_encode(['type' => $transition->value], JSON_THROW_ON_ERROR));
+        }
+    }
+
     public function render(): View
     {
         $screen = match (true) {
@@ -462,6 +517,7 @@ class Companion extends NativeComponent
             $this->release !== null => 'release',
             default => $this->panel ?? ($this->appInfo ? 'project' : 'library'),
         };
+        $this->stagePageChange($screen);
 
         return view('native.companion', ['account' => $this->account, 'appInfo' => $this->appInfo,
             'screen' => $screen, 'panel' => $this->panel,
