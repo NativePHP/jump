@@ -41,3 +41,29 @@ it('keeps the HTTPS preview filter independent of docs and custom schemes on And
             ->and($xml->xpath('//data[@android:host="nativephp.com" and @android:pathPrefix="/docs/mobile/"]'))->toHaveCount(1);
     }
 });
+
+it('keeps one-time sign-in URLs out of generated browser and router logs without changing delivery', function () {
+    $browser = '/NativePHP/Bridge/Plugins/Browser/BrowserFunctions.swift';
+    $router = '/NativePHP/DeepLinkRouter.swift';
+    $android = '/app/src/nativephp/kotlin/com/nativephp/browser/BrowserFunctions.kt';
+    foreach ([
+        $browser => 'mobile-browser/resources/ios/BrowserFunctions.swift',
+        $router => 'mobile/resources/xcode'.$router,
+        $android => 'mobile-browser/resources/android/BrowserFunctions.kt',
+    ] as $relative => $source) {
+        File::ensureDirectoryExists(dirname($this->build.$relative));
+        File::copy(base_path('vendor/nativephp/'.$source), $this->build.$relative);
+    }
+    foreach ([1, 2] as $pass) {
+        foreach (['ios', 'android'] as $platform) {
+            $this->artisan('native:jump-client:patch-shell', ['--platform' => $platform, '--build-path' => $this->build])->assertSuccessful();
+        }
+        expect(File::get($this->build.$browser))
+            ->toContain('ASWebAuthenticationSession(url: url', 'DeepLinkRouter.shared.handle(url: callbackURL)')
+            ->not->toContain('Auth session completed with callback:', 'Browser.OpenAuth called for URL:');
+        expect(File::get($this->build.$router))->toContain('sendNativeEvent(eventName: "__deeplink"')
+            ->not->toContain('dispatching __deeplink event:', 'Normalized to:', 'DeepLinkRouter.handle() called with:');
+        expect(File::get($this->build.$android))->toContain('customTabsIntent.launchUrl')
+            ->not->toContain('Opening URL for authentication: $url');
+    }
+});

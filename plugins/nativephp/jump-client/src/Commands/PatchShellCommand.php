@@ -74,6 +74,8 @@ class PatchShellCommand extends NativePluginHookCommand
 
     public function handle(): int
     {
+        $this->removeSignInUrlLogs();
+
         if ($this->isIos()) {
             $this->addIosPreviewDomain();
             $this->patchIosBackdrops();
