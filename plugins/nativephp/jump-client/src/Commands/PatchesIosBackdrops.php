@@ -6,6 +6,59 @@ use RuntimeException;
 
 trait PatchesIosBackdrops
 {
+    /** Scale the monogram with its tile and immediately hide the original under the moving copy. */
+    private function patchProjectIcons(): void
+    {
+        $dir = $this->buildPath().'/NativePHP/NativeRender/';
+        $opacity = '.opacity(store.hidden.contains(ref) ? 0 : 1)';
+        foreach ([
+            'HeroFlightOverlay.swift' => [
+                'flight.node.type == "text", target.width > 0',
+                '(flight.node.type == "text" || flight.ref.hasPrefix("project-icon-")), target.width > 0',
+            ],
+            'NodeHeroModifier.swift' => [
+                $opacity,
+                $opacity."\n                ".'.animation(nil, value: store.hidden.contains(ref))',
+            ],
+        ] as $file => [$anchor, $replacement]) {
+            if (! is_file($dir.$file)) {
+                continue;
+            }
+            $source = file_get_contents($dir.$file);
+            if (str_contains($source, $replacement)) {
+                continue;
+            }
+            if (substr_count($source, $anchor) !== 1) {
+                throw new RuntimeException("jump-client: check project icon transitions in {$file} for this Mobile version.");
+            }
+            file_put_contents($dir.$file, str_replace($anchor, $replacement, $source));
+        }
+    }
+
+    /** Fade an opaque page as one layer. Only the front page owns taps and VoiceOver. */
+    private function patchIosPageLayers(): void
+    {
+        $file = $this->buildPath().'/NativePHP/ContentView.swift';
+        if (! is_file($file)) {
+            return;
+        }
+        $source = file_get_contents($file);
+        if (str_contains($source, '.accessibilityHidden(screen.isOutgoing)')) {
+            return;
+        }
+
+        $transition = '.transition(nativeScreenTransition(for: nativeUIBridge.pendingTransition))';
+        $swipe = '.modifier(RootBackSwipeModifier(role: screen.swipeRole))';
+        if (substr_count($source, $transition) !== 1 || substr_count($source, $swipe) !== 1) {
+            throw new RuntimeException('jump-client: ContentView changed. Check the screen transition layers.');
+        }
+        $indent = "\n                            ";
+        file_put_contents($file, strtr($source, [
+            $transition => '.compositingGroup()'.$indent.$transition,
+            $swipe => $swipe.$indent.'.allowsHitTesting(!screen.isOutgoing)'.$indent.'.accessibilityHidden(screen.isOutgoing)',
+        ]));
+    }
+
     /** Keep the header paint outside the navigation and sheet content insets. */
     private function patchIosStatusBar(): void
     {
@@ -47,6 +100,7 @@ trait PatchesIosBackdrops
     private function patchIosBackdrops(): void
     {
         $this->patchIosStatusBar();
+        $this->patchIosPageLayers();
 
         $file = $this->buildPath().'/NativePHP/Bridge/Plugins/NativeUI/NativeUIColumnRenderer.swift';
         if (! is_file($file)) {

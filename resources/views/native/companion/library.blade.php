@@ -30,9 +30,7 @@
                 <pressable :_press="$buttons->bind('openApp', $item['id'])" class="flex-1" a11y-label="{{ $item['name'] }} details">
                     <row class="w-full items-center gap-3 py-4">
                         @include('native.companion.identity', ['project' => $item, 'large' => false])
-                        @if ($buttons->loading('openApp', $item['id']))
-                            <activity-indicator size="sm" color="#FFAB76" a11y-label="Opening {{ $item['name'] }}"/>
-                        @elseif (!$item['preview'])
+                        @if (!$item['preview'])
                             <native:icon :ios="App\Icons\Ios::ChevronRight" :android="App\Icons\Android::ChevronRight" :size="15" color="#A19D99"/>
                         @endif
                     </row>

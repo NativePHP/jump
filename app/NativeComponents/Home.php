@@ -8,6 +8,7 @@ use App\Support\JumpCode;
 use Illuminate\View\View;
 use Native\Mobile\Attributes\On;
 use Native\Mobile\Edge\NativeComponent;
+use Native\Mobile\Edge\Transition;
 use Native\Mobile\Events\Scanner\CodeScanned;
 
 /** SuperNative preview launcher. LAN discovery remains available alongside cloud QR pairing. */
@@ -33,7 +34,7 @@ class Home extends NativeComponent
 
     public function myApps(): void
     {
-        $this->navigate('/companion');
+        $this->navigate('/companion', ['fromButton' => true]);
     }
 
     public function scan(): void
@@ -56,7 +57,7 @@ class Home extends NativeComponent
             $this->navigate('/jump/preview/'.$code['project']);
         } elseif (isset($code['ticket'])) {
             app()->instance('jump.pending-supernative', $code['ticket']);
-            $this->navigate('/supernative');
+            $this->navigate('/supernative', transition: Transition::SlideFromBottom);
         } elseif ($code) {
             $this->connect($code['host'], $code['port']);
         }

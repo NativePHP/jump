@@ -447,7 +447,7 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
 
-        parent::onBackPressed();
+        $this->back(Transition::SlideToBottom);
     }
 
     public function previewSheet(string $revision, int $id): void
@@ -1099,8 +1099,9 @@ final class SuperNativePreview extends NativeComponent
 
     public function leavePreview(): void
     {
+        // Keep the actual preview in the outgoing frame until it slides away.
+        $this->back(Transition::SlideToBottom);
         $this->endPreview();
-        $this->back();
     }
 
     public function unmount(): void

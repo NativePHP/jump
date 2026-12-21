@@ -15,19 +15,15 @@
 <column class="w-full h-full bg-[#090909]">
     <column class="safe-area w-full flex-1 items-center">
         <row class="w-full max-w-[540] items-center justify-between px-5 pt-1">
-            <pressable :_press="$screen === 'project' ? $buttons->bind('leave') : 'leave'" ref="companion-back">
+            <pressable @press="leave" ref="companion-back" morph="none">
                 <row class="items-center h-[48] gap-1 pr-4">
-                    @if ($buttons->loading('leave'))
-                        <activity-indicator size="sm" color="#FFAB76" a11y-label="Refreshing apps"/>
-                    @else
-                        <native:icon :ios="App\Icons\Ios::ChevronLeft" :android="App\Icons\Android::ArrowBack" :size="17" color="#FFAB76"/>
-                    @endif
+                    <native:icon :ios="App\Icons\Ios::ChevronLeft" :android="App\Icons\Android::ArrowBack" :size="17" color="#FFAB76"/>
                     <text class="text-base font-medium text-[#FFAB76]">{{ $back }}</text>
                 </row>
             </pressable>
             @if (in_array($screen, ['library', 'project', 'requests', 'activity', 'build', 'history']))
                 <row class="items-center">
-                    <pressable :_press="$buttons->bind('refresh')" a11y-label="Refresh" ref="refresh">
+                    <pressable :_press="$buttons->bind('refresh')" a11y-label="Refresh" ref="refresh" morph="none">
                         <row class="w-[44] h-[44] items-center justify-center">
                             @if ($buttons->loading('refresh'))
                                 <activity-indicator size="sm" color="#FFAB76" a11y-label="Refreshing"/>

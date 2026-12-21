@@ -10,6 +10,15 @@ trait HasRequestButtons
 {
     private ?RequestButtons $buttons = null;
 
+    // A busy button already shows progress. Keep that screen in place
+    // until the router can animate the destination over it in one step.
+    public function publishPlaceholder(): void
+    {
+        if (! $this->data('fromButton')) {
+            parent::publishPlaceholder();
+        }
+    }
+
     protected function fromView(View $view): Element
     {
         $this->buttons ??= new RequestButtons;
