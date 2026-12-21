@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Support\RequestButtonLoop;
 use Illuminate\Support\ServiceProvider;
+use Native\Mobile\Edge\NativeComponent;
 use Native\Mobile\Providers\BiometricsServiceProvider;
 use Native\Mobile\Providers\BrowserServiceProvider;
 use Native\Mobile\Providers\CameraServiceProvider;
@@ -36,7 +38,7 @@ class NativeServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        NativeComponent::extend(RequestButtonLoop::instance());
     }
 
     /**

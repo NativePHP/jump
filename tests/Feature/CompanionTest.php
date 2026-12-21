@@ -8,6 +8,7 @@ use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Facades\Browser;
 use Native\Mobile\Facades\SecureStorage;
 use Native\Mobile\Testing\Native;
+use Native\Mobile\Testing\TestableComponent;
 
 beforeEach(function () {
     Http::preventStrayRequests();
@@ -44,7 +45,7 @@ test('browser sign-in returns to My apps with a Sanctum token held only in secur
         CompanionApi::HOST.'/account*' => Http::response($this->session),
     ]);
     Native::visit('/companion', platform: $platform)->assertScreen(Companion::class)
-        ->assertSee('Sign in with SuperNative')->tap('Sign in with SuperNative')->assertDontSee('Enter this code');
+        ->assertSee('Sign in with SuperNative')->tap('Sign in with SuperNative')->assertElement('activity_indicator')->wait()->assertDontSee('Enter this code');
     Http::assertNothingSent();
     $flow = json_decode($this->store[CompanionApi::FLOW], true);
     expect($url)->toStartWith(CompanionApi::HOST.'/sign-in?')->not->toContain($flow['verifier']);
@@ -58,7 +59,7 @@ test('browser sign-in returns to My apps with a Sanctum token held only in secur
     Http::assertSent(fn ($r) => $r->hasHeader('Authorization', 'Bearer '.$token));
     expect($this->store)->toBe([CompanionApi::KEY => $token]);
     $screen->tap('New app')->set('prompt', 'Draft for this team')->set('guided', true)
-        ->tap('companion-back')->tap('account')->tap('Sign out')
+        ->tap('companion-back')->tap('account')->tap('Sign out')->assertElement('activity_indicator')->wait()
         ->assertSee('Signed out of this phone.')->assertSet('prompt', '')->assertSet('guided', false);
     expect($this->store)->toBeEmpty();
     Native::visit($link, platform: $platform)->assertSee('Sign-in expired.');
@@ -113,7 +114,7 @@ test('an HTTPS preview opens the requested design after sign-in without a second
         CompanionApi::HOST.'/relay' => Http::response(['version' => 1, 'name' => 'Club', 'home' => '/s1',
             'screens' => [['path' => '/s1', 'name' => 'Home', 'tabs' => [], 'nodes' => [['type' => 'text', 'attrs' => ['text' => 'Upcoming walks']]]]]]),
     ]);
-    Native::visit('/jump/preview/'.$this->id, platform: $platform)->tap('Sign in with SuperNative');
+    Native::visit('/jump/preview/'.$this->id, platform: $platform)->tap('Sign in with SuperNative')->assertElement('activity_indicator')->wait();
     $flow = json_decode($this->store[CompanionApi::FLOW], true);
     expect($flow['project'])->toBe($this->id)->and($flow['review'])->toBeFalse();
     Native::visit('/companion/callback/'.$flow['state'].'.'.Str::random(64), platform: $platform)
@@ -145,10 +146,10 @@ test('app list supports review and read-only version previews', function () {
         CompanionApi::HOST.'/account*' => Http::response($this->session),
         CompanionApi::HOST.'/claim' => Http::response([], 410),
     ]);
-    Native::visit('/companion')->assertSee('New app')->tap('Saturday Club')
+    Native::visit('/companion')->assertSee('New app')->tap('Saturday Club')->assertElement('activity_indicator')->wait()
         ->assertSee('Open preview')->assertSee('Version history')->assertDontSee('New roster')
         ->tap('Build and release')->tap('Review build and deployment')->assertSee('Confirm')
-        ->tap('Cancel')->tap('companion-back')->tap('Version history')->tap('New roster');
+        ->tap('Cancel')->tap('companion-back')->tap('Version history')->tap('New roster')->assertElement('activity_indicator')->wait();
     Http::assertSent(fn ($r) => $r->url() === CompanionApi::HOST.'/account/apps/'.$this->id.'/preview' && $r['version'] === 2);
 });
 
@@ -180,7 +181,7 @@ test('the creator can dictate, review, and start a project by tapping the actual
         ->tap('Dictate')->assertSet('prompt', 'Run a weekly club')
         ->tap('Create app')->assertSee('Review before starting');
     Http::assertNotSent(fn ($r) => $r->method() === 'POST');
-    $screen->tap('Confirm')->assertSee('Open preview');
+    $screen->tap('Confirm')->assertElement('activity_indicator')->wait()->assertSee('Open preview');
     Http::assertSent(fn ($r) => $r->method() === 'POST' && $r['mode'] === ($guided ? 'guided' : 'auto') && $r['prompt'] === 'Run a weekly club' && $r['price'] === 5);
 })->with(['android', 'ios'])->with([true, false]);
 
@@ -190,7 +191,7 @@ test('approval buttons act on the displayed request, even if the inbox order cha
     $this->session['requests'] = [['id' => $id, 'action' => 'edit', 'description' => 'Change roster']];
     Http::fake([CompanionApi::HOST.'/account/requests/'.$id => Http::response(['declined' => true]),
         CompanionApi::HOST.'/account*' => Http::response($this->session)]);
-    Native::visit('/companion')->assertDontSee('Decline')->tap('Approvals')->tap('Decline');
+    Native::visit('/companion')->assertDontSee('Decline')->tap('Approvals')->tap('Decline')->assertElement('activity_indicator')->wait();
     Http::assertSent(fn ($r) => $r->url() === CompanionApi::HOST.'/account/requests/'.$id && $r['approve'] === false);
 });
 
@@ -204,6 +205,9 @@ test('a release deep link only reviews the destination until explicitly confirme
     ]);
     Native::visit('/companion/review/'.$this->id)->tap('TestFlight')->assertSee('Review before starting')
         ->tap('Cancel')->assertSee('TestFlight')->tap('Close review')->assertSee('Open preview');
+    Native::visit('/companion')->tap('Saturday Club')->wait()->tap('Build and release')
+        ->assertMissingElement('activity_indicator')->tap('Review store builds')
+        ->assertSee('Checking builds')->wait()->assertMissingElement('activity_indicator')->assertSee('TestFlight');
     Http::assertNotSent(fn ($r) => ($r->data()['action'] ?? null) === 'release');
 });
 
@@ -221,7 +225,7 @@ test('the library separates launching a ready preview from managing projects', f
         ->assertDontSee('Dictate')->assertDontSee('Sign out')->assertDontSee('Devices and AI assistants')
         ->assertDontSee('Preview Weekday Club')->assertDontSee('Version history')
         ->call('quickPreview', $other)->assertNoNavigation()
-        ->tap('preview-'.$this->id)->assertNavigatedTo('/supernative');
+        ->tap('preview-'.$this->id)->assertElement('activity_indicator')->wait()->assertNavigatedTo('/supernative');
     Http::assertSentCount(2);
     Http::assertSent(fn ($r) => $r->method() === 'POST' && $r->url() === CompanionApi::HOST.'/account/apps/'.$this->id.'/preview');
 })->with(['ios', 'android']);
@@ -232,7 +236,7 @@ test('editing and reviewing are separate steps and back preserves the draft', fu
         CompanionApi::HOST.'/account/apps/'.$this->id => Http::response($this->appData),
         CompanionApi::HOST.'/account*' => Http::response($this->session),
     ]);
-    Native::visit('/companion', platform: $os)->tap('Saturday Club')
+    Native::visit('/companion', platform: $os)->tap('Saturday Club')->assertElement('activity_indicator')->wait()
         ->assertSee('Open preview')->assertDontSee('Review edit')->assertDontSee('Review store builds')
         ->tap('Edit design')->tap('Review edit')->assertSee('Describe the change')
         ->set('prompt', 'Make the icons orange')->tap('Review edit')->assertSee('Review before starting')
@@ -240,7 +244,7 @@ test('editing and reviewing are separate steps and back preserves the draft', fu
         ->tap('companion-back')->assertSee('Open preview')->assertDontSee('Dictate')
         ->tap('Activity')->assertSee('Connect daily reports')->tap('companion-back')
         ->tap('First users')->assertSee('Suggest a growth experiment')
-        ->tap('companion-back')->tap('companion-back')->tap('New app')->assertSet('prompt', '')
+        ->tap('companion-back')->tap('companion-back')->assertElement('activity_indicator')->wait()->tap('New app')->assertSet('prompt', '')
         ->tap('Create app')->assertSee('at least 8 characters')->assertDontSee('Confirm');
     Http::assertNotSent(fn ($r) => $r->method() === 'POST');
 })->with(['ios', 'android']);
@@ -254,8 +258,8 @@ test('a proposed change needing a second approval takes the owner straight to th
         CompanionApi::HOST.'/account/apps/'.$this->id => Http::response($this->appData),
         CompanionApi::HOST.'/account*' => Http::response($this->session),
     ]);
-    Native::visit('/companion')->tap('Saturday Club')->tap('Edit design')
-        ->set('prompt', 'Redraw the home screen')->tap('Review edit')->tap('Confirm')
+    Native::visit('/companion')->tap('Saturday Club')->assertElement('activity_indicator')->wait()->tap('Edit design')
+        ->set('prompt', 'Redraw the home screen')->tap('Review edit')->tap('Confirm')->assertElement('activity_indicator')->wait()
         ->assertSee('Approvals')->assertSee('Redraw the home screen for 1 credit')->assertSee('Decline')
         ->tap('companion-back')->assertSee('Saturday Club')->assertDontSee('Decline');
     Http::assertNotSent(fn ($r) => str_contains($r->url(), '/requests/'));
@@ -269,7 +273,58 @@ test('the account page opens the connections portal and empty pages stay navigab
         ->push(array_merge($this->session, ['page' => 2, 'projects' => []]))
         ->push(array_merge($this->session, ['projects' => []]))]);
     Native::visit('/companion')->tap('account')->assertSee('Sign out')->assertDontSee('Saturday Club')
-        ->assertDontSee('Notify me when previews are ready')->tap('Devices and AI assistants')
-        ->tap('companion-back')->tap('More apps')->assertSee('No more apps')
-        ->tap('Previous')->assertSee('No apps yet')->tap('New app')->assertSee('Create app');
+        ->assertDontSee('Notify me when previews are ready')->tap('Devices and AI assistants')->assertElement('activity_indicator')->wait()
+        ->tap('companion-back')->tap('More apps')->assertElement('activity_indicator')->wait()->assertSee('No more apps')
+        ->tap('Previous')->assertElement('activity_indicator')->wait()->assertSee('No apps yet')->tap('New app')->assertSee('Create app');
 });
+
+test('a slow preview only spins on the selected row, ignores queued taps, and can be retried after failure', function (string $os) {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    $this->session['projects'][] = [...$this->appData, 'id' => (string) Str::uuid(), 'name' => 'Second project'];
+    Http::fake([
+        CompanionApi::HOST.'/account/apps/'.$this->id.'/preview' => Http::sequence()
+            ->push([], 429)->push(['ticket' => str_repeat('c', 64)]),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    $ref = 'preview-'.$this->id;
+    $callback = null;
+    $screen = Native::visit('/companion', platform: $os)->assertElement('pressable', function ($node) use ($ref, &$callback) {
+        if (($node['props']['ref'] ?? null) !== $ref) {
+            return false;
+        }
+        $callback = $node['on_press'];
+
+        return true;
+    });
+    $screen->tap($ref)->assertSee('Opening preview')
+        ->assertElement('pressable', fn ($node) => ($node['props']['ref'] ?? null) === $ref
+            && ! isset($node['on_press']) && $node['children'][0]['children'][0]['type'] === 'activity_indicator')
+        ->assertNoNavigation();
+    expect(substr_count(json_encode($screen->tree()), '"activity_indicator"'))->toBe(1);
+    Http::assertSentCount(1);
+
+    // Replay the original native callback before and after the response, as on a double tap.
+    $screen->fireEvent('requestButton', TestableComponent::EVENT_PRESS, ['callback_id' => $callback])
+        ->wait()->assertSee('Please wait a moment')->assertMissingElement('activity_indicator')
+        ->fireEvent('requestButton', TestableComponent::EVENT_PRESS, ['callback_id' => $callback])
+        ->wait()->assertNoNavigation()->assertMissingElement('activity_indicator');
+    Http::assertSentCount(2);
+    $screen->tap($ref)->assertDontSee('Please wait a moment')->assertSee('Opening preview')
+        ->wait()->assertNavigatedTo('/supernative');
+    Http::assertSentCount(3);
+})->with(['ios', 'android']);
+
+test('manual refresh and alert changes give feedback, background polls and local panels stay quiet', function (string $os) {
+    $this->store[CompanionApi::KEY] = str_repeat('k', 64);
+    $this->session['alerts'] = true;
+    Http::fake([
+        CompanionApi::HOST.'/account/notifications' => Http::response([]),
+        CompanionApi::HOST.'/account*' => Http::response($this->session),
+    ]);
+    $screen = Native::visit('/companion', platform: $os)->firePoll('tick')->assertMissingElement('activity_indicator')
+        ->tap('refresh')->assertSee('Refreshing')->assertElement('activity_indicator');
+    Http::assertSentCount(1);
+    $screen->wait()->assertMissingElement('activity_indicator')->tap('account')->assertMissingElement('activity_indicator')
+        ->tap('Turn off preview alerts')->assertSee('Updating alerts')->wait()->assertMissingElement('activity_indicator');
+    Http::assertSentCount(3);
+})->with(['android', 'ios']);

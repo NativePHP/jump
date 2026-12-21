@@ -77,7 +77,7 @@ test('a signed-out preview presents only local app-specific inputs and sends cre
     expect(appAuthRequests())->toBeEmpty()->and(appAuthRequests('live'))->toBeEmpty()
         ->and(json_encode($preview->tree()))->not->toContain('demo@example.test', 'password-test', str_repeat('e', 64));
     $generation = $preview->instance()->render()->getData()['authGeneration'];
-    $preview->tap('Sign in')->assertSee('Private contact')->assertDontSee('Comment')->emitNative(ShakeDetected::class)->assertSee('Comment')->assertSee('Live')
+    $preview->tap('Sign in')->assertElement('activity_indicator')->wait()->assertSee('Private contact')->assertDontSee('Comment')->emitNative(ShakeDetected::class)->assertSee('Comment')->assertSee('Live')
         ->assertMissingElement('bare_text_input')->call('submitAuth', $generation);
     expect(appAuthRequests())->toHaveCount(1)->and(appAuthRequests('live'))->toHaveCount(1);
     $request = appAuthRequests()[0];
@@ -95,12 +95,12 @@ test('a signed-out preview presents only local app-specific inputs and sends cre
 test('creating an account works without a designed registration screen and requires explicit complete details', function () {
     $preview = appAuthVisit(Http::sequence()->push(appAuthData())->push(appAuthData(true)), Http::response(['signed_in' => true]))
         ->input('app-password', 'old password')->tap('Create account')->assertSee('Name')
-        ->input('app-email', 'test@example.test')->tap('Create account')->assertSee('Enter your name.')
-        ->input('app-name', '  Jamie  ')->tap('Create account')->assertSee('Choose a password')
-        ->input('app-password', '1234567')->tap('Create account')->assertSee('Choose a password');
+        ->input('app-email', 'test@example.test')->tap('Create account')->assertElement('activity_indicator')->wait()->assertSee('Enter your name.')
+        ->input('app-name', '  Jamie  ')->tap('Create account')->assertElement('activity_indicator')->wait()->assertSee('Choose a password')
+        ->input('app-password', '1234567')->tap('Create account')->assertElement('activity_indicator')->wait()->assertSee('Choose a password');
     expect(appAuthRequests())->toBeEmpty();
     $preview->input('app-password', ' A secure test ');
-    $preview->tap('Create account')->assertSee('Private contact');
+    $preview->tap('Create account')->assertElement('activity_indicator')->wait()->assertSee('Private contact');
     expect(appAuthRequests()[0]->data())->toMatchArray([
         'mode' => 'register', 'name' => 'Jamie', 'email' => 'test@example.test', 'password' => ' A secure test ',
     ]);
@@ -109,9 +109,9 @@ test('creating an account works without a designed registration screen and requi
 test('password reset sends only the typed email and returns to a clean login', function () {
     $preview = appAuthVisit(Http::response(appAuthData()), Http::response(['signed_in' => false, 'sent' => true]))
         ->input('app-password', 'not-to-be-sent')->tap('Forgot password?')->assertSee('Reset password')
-        ->input('app-email', 'invalid')->tap('Send reset link')->assertSee('Enter a valid email address.')
-        ->input('app-email', 'reset@example.test')->tap('Send reset link')->assertSee('Check your email')
-        ->assertSee('Forgot password?')->tap('Sign in')->assertSee('Enter a valid email address.');
+        ->input('app-email', 'invalid')->tap('Send reset link')->assertElement('activity_indicator')->wait()->assertSee('Enter a valid email address.')
+        ->input('app-email', 'reset@example.test')->tap('Send reset link')->assertElement('activity_indicator')->wait()->assertSee('Check your email')
+        ->assertSee('Forgot password?')->tap('Sign in')->assertElement('activity_indicator')->wait()->assertSee('Enter a valid email address.');
     expect(appAuthRequests())->toHaveCount(1)->and(appAuthRequests('live'))->toBeEmpty();
     $payload = appAuthRequests()[0]->data();
     expect($payload)->toBe(['mode' => 'forgot', 'request_id' => $payload['request_id'], 'email' => 'reset@example.test'])
@@ -128,7 +128,7 @@ test('the live menu and bound logout actions ask first and wipe the protected sc
         'action' => $preview->tap('Exit account'),
     };
     expect(appAuthRequests())->toBeEmpty();
-    $preview->tap('Confirm log out')->assertSee('Sign in')->assertDontSee('Private contact')->assertDontSee('Hush user')
+    $preview->tap('Confirm log out')->assertElement('activity_indicator')->wait()->assertSee('Sign in')->assertDontSee('Private contact')->assertDontSee('Hush user')
         ->assertDontSee('Comment')->call('openLive')->call('go', '/s8')->call('sendAction');
     $payload = appAuthRequests()[0]->data();
     expect($payload)->toBe(['mode' => 'logout', 'request_id' => $payload['request_id']])

@@ -8,8 +8,11 @@
         'android' => 'Prepare a signed Android bundle for version '.$release['version'].' using the production configuration.',
         default => 'Generate a First Users recommendation from your design.',
     } }}</text>
-    <pressable @press="submit" class="w-full">
-        <row class="w-full justify-center py-4 bg-[#FF9959] rounded-full">
+    <pressable :_press="$buttons->bind('submit')" class="w-full">
+        <row class="w-full justify-center py-4 bg-[#FF9959] rounded-full items-center gap-2">
+            @if ($buttons->loading('submit'))
+                <activity-indicator size="sm" color="#20120A" a11y-label="Submitting"/>
+            @endif
             <text class="text-base font-semibold text-black">Confirm</text>
         </row>
     </pressable>

@@ -7,13 +7,19 @@
             } }}</text>
             <text class="w-full text-base text-white">{{ $item['description'] }}</text>
             <row class="w-full gap-3">
-                <pressable @press="decide('{{ $item['id'] }}', 0)" class="flex-1">
-                    <row class="w-full justify-center py-3 rounded-full bg-[#302E2B]">
+                <pressable :_press="$buttons->bind('decide', $item['id'], 0)" class="flex-1">
+                    <row class="w-full justify-center py-3 rounded-full bg-[#302E2B] items-center gap-2">
+                        @if ($buttons->loading('decide', $item['id'], 0))
+                            <activity-indicator size="sm" color="#FFFFFF" a11y-label="Declining"/>
+                        @endif
                         <text class="text-base font-medium text-white">Decline</text>
                     </row>
                 </pressable>
-                <pressable @press="decide('{{ $item['id'] }}', 1)" class="flex-1">
-                    <row class="w-full justify-center py-3 rounded-full bg-[#FF9959]">
+                <pressable :_press="$buttons->bind('decide', $item['id'], 1)" class="flex-1">
+                    <row class="w-full justify-center py-3 rounded-full bg-[#FF9959] items-center gap-2">
+                        @if ($buttons->loading('decide', $item['id'], 1))
+                            <activity-indicator size="sm" color="#20120A" a11y-label="Approving"/>
+                        @endif
                         <text class="text-base font-semibold text-[#20120A]">Approve</text>
                     </row>
                 </pressable>
@@ -29,19 +35,33 @@
     </column>
     <column class="w-full bg-[#181818] rounded-[20] px-4">
         @if (($canPush && $account['push_available']) || $account['alerts'])
-            <pressable @press="notifications" class="w-full">
-                <text class="w-full py-4 text-base text-[#FFAB76]">{{ $account['alerts'] ? 'Turn off preview alerts' : 'Notify me when previews are ready' }}</text>
+            <pressable :_press="$buttons->bind('notifications')" class="w-full">
+                <row class="w-full items-center gap-2">
+                    @if ($buttons->loading('notifications'))
+                        <activity-indicator size="sm" color="#FFAB76" a11y-label="Updating alerts"/>
+                    @endif
+                    <text class="flex-1 py-4 text-base text-[#FFAB76]">{{ $account['alerts'] ? 'Turn off preview alerts' : 'Notify me when previews are ready' }}</text>
+                </row>
             </pressable>
             <column class="w-full h-[1] bg-[#30302F]"/>
         @endif
-        <pressable @press="connections" class="w-full">
+        <pressable :_press="$buttons->bind('connections')" class="w-full">
             <row class="w-full items-center gap-2 py-4">
                 <text class="flex-1 text-base text-white">Devices and AI assistants</text>
-                <native:icon :ios="App\Icons\Ios::ArrowUpRight" :android="App\Icons\Android::OpenInNew" :size="18" color="#FFAB76"/>
+                @if ($buttons->loading('connections'))
+                    <activity-indicator size="sm" color="#FFAB76" a11y-label="Opening connections"/>
+                @else
+                    <native:icon :ios="App\Icons\Ios::ArrowUpRight" :android="App\Icons\Android::OpenInNew" :size="18" color="#FFAB76"/>
+                @endif
             </row>
         </pressable>
     </column>
-    <pressable @press="signOut" class="w-full">
-        <text class="w-full py-3 text-center text-base text-[#FF998D]">Sign out</text>
+    <pressable :_press="$buttons->bind('signOut')" class="w-full">
+        <row class="w-full items-center justify-center gap-2">
+            @if ($buttons->loading('signOut'))
+                <activity-indicator size="sm" color="#FF998D" a11y-label="Signing out"/>
+            @endif
+            <text class="py-3 text-center text-base text-[#FF998D]">Sign out</text>
+        </row>
     </pressable>
 @endif

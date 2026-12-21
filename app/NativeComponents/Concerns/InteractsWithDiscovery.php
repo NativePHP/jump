@@ -14,6 +14,8 @@ use NativePHP\JumpClient\Facades\JumpClient;
 /** Updates the LAN registry and manages the launcher’s connection sheets. */
 trait InteractsWithDiscovery
 {
+    use HasRequestButtons;
+
     /** Whether the discovered-servers bottom sheet is open on this screen. */
     public bool $showServers = false;
 

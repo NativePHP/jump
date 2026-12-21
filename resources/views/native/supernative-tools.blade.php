@@ -2,8 +2,13 @@
 <column class="{{ $needsAuth || $readError ? 'w-full' : 'absolute left-3 right-3 bottom-3' }} py-2 gap-1 bg-theme-surface border border-theme-outline rounded-2xl shadow-lg">
     <row class="w-full items-center gap-2 px-3">
         @if ($canGoBack && ! ($nativeBar['back'] ?? false))
-            <pressable @press="go('back')" class="p-2">
-                <text class="text-sm font-semibold text-theme-primary">Back</text>
+            @php($backAction = ($data['live'] ?? false) ? $buttons->bind('go', 'back') : "go('back')")
+            <pressable :_press="$backAction" class="p-2">
+                @if ($buttons->loading('go', 'back'))
+                    <activity-indicator size="sm" a11y-label="Going back"/>
+                @else
+                    <text class="text-sm font-semibold text-theme-primary">Back</text>
+                @endif
             </pressable>
         @endif
         <column class="flex-1">

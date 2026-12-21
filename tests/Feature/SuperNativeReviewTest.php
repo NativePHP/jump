@@ -162,7 +162,8 @@ test('a live edit waits for the updated live screen to load before offering revi
 
     $preview->tap('Send to AI')->firePoll('refreshPreview')->assertSee('Live data unavailable')
         ->assertDontSee('Sample content')->assertDontSee('Did this fix it?')
-        ->tap('Try again')->assertSee('Updated live contacts')->assertSee('Did this fix it?');
+        ->tap('Try again')->assertElement('activity_indicator')->assertDontSee('Did this fix it?')
+        ->wait()->assertMissingElement('activity_indicator')->assertSee('Updated live contacts')->assertSee('Did this fix it?');
     $id = array_column(reviewRequests('feedback')[0]->data(), 'contents', 'name')['request_id'];
     expect(array_map(fn (Request $read) => $read->header('X-Jump-Edit'), reviewRequests('live')))
         ->toBe([[], [$id], [$id]]);

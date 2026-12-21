@@ -14,8 +14,13 @@
                     <text class="w-full text-sm text-center text-[#FFAB79] pt-4">That code didn’t work. Show a new QR code in SuperNative and scan again.</text>
                 @endif
 
-                <pressable @press="myApps" class="w-full py-4 mt-5 rounded-full bg-[#FB995F] items-center">
-                    <text class="font-semibold text-base text-[#17110B]">My apps</text>
+                <pressable :_press="$buttons->bind('myApps')" class="w-full py-4 mt-5 rounded-full bg-[#FB995F] items-center">
+                    <row class="items-center justify-center gap-2">
+                        @if ($buttons->loading('myApps'))
+                            <activity-indicator size="sm" color="#17110B" a11y-label="Loading apps"/>
+                        @endif
+                        <text class="font-semibold text-base text-[#17110B]">My apps</text>
+                    </row>
                 </pressable>
                 @include('native.home.scan-button')
                 <pressable @press="toggleServers" class="w-full mt-3">

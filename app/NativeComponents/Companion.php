@@ -2,9 +2,11 @@
 
 namespace App\NativeComponents;
 
+use App\NativeComponents\Concerns\HasRequestButtons;
 use App\Support\CompanionApi as Api;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
+use Native\Mobile\Attributes\Lazy;
 use Native\Mobile\Attributes\On;
 use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\NativeComponent;
@@ -13,8 +15,11 @@ use Native\Mobile\Facades\Browser;
 use Native\Mobile\Facades\PushNotifications;
 use Throwable;
 
+#[Lazy]
 class Companion extends NativeComponent
 {
+    use HasRequestButtons;
+
     protected bool $hidesNavBar = true;
 
     public string $prompt = '';
@@ -115,6 +120,9 @@ class Companion extends NativeComponent
 
     public function refresh(): void
     {
+        if ($this->buttons?->loading('refresh')) {
+            $this->notice = null;
+        }
         $this->lastRefresh = time();
         $this->attempt(function () {
             $account = Api::account($this->page);
@@ -277,6 +285,7 @@ class Companion extends NativeComponent
         if (! $this->appInfo) {
             return;
         }
+        $this->notice = null;
         $this->attempt(fn () => $this->openPreview($this->appInfo['id'], $version));
     }
 

@@ -39,6 +39,12 @@ final class SuperNativeRenderer
 
     private SuperNativeGestures $gestures;
 
+    private ?RequestButtons $buttons = null;
+
+    private array $localDestinations = [];
+
+    private int $buttonIndex = 0;
+
     private string $search = '';
 
     private int $drawings = 0;
@@ -217,7 +223,7 @@ final class SuperNativeRenderer
     }
 
     /** Append to the current Blade render, preserving the shell's callback registry. */
-    public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true, array $values = [], ?SuperNativeGestures $gestures = null): void
+    public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true, array $values = [], ?SuperNativeGestures $gestures = null, ?RequestButtons $buttons = null): void
     {
         $renderer = new self($data, $frame);
         if (($data['live'] ?? false) && ($frame?->screen['path'] ?? null) !== $path) {
@@ -225,6 +231,10 @@ final class SuperNativeRenderer
         }
         $screen = $frame?->screen ?? $renderer->screens[$path] ?? throw new InvalidArgumentException('Missing preview screen.');
         $renderer->checkScreen($screen);
+        if ($frame) {
+            $renderer->buttons = $buttons;
+            $renderer->localDestinations = [$path, $data['auth']['logout'] ?? null];
+        }
         $renderer->controls = new SuperNativeControls($screen, $values);
         $renderer->gestures = $gestures ?? new SuperNativeGestures;
         $revision = $renderer->controls->revision;
@@ -256,6 +266,12 @@ final class SuperNativeRenderer
             SuperNativeScrolling::sheet($screen['sheet'], "go('back')", fn () => $renderer->nodes($nodes, false));
         } else {
             $renderer->nodes($nodes);
+        }
+        // System bars and images have no child slot for an inline spinner.
+        if ($renderer->buttons?->loadingAt('navigation')) {
+            Collector::open('column', ['class' => 'absolute top-3 w-full items-center']);
+            self::navigationSpinner();
+            Collector::close();
         }
         Collector::close();
 
@@ -732,9 +748,20 @@ final class SuperNativeRenderer
     }
 
     /** Destinations and transition names are both validated before rendering. */
-    private static function link(string $to, ?string $transition): string
+    private function link(string $to, ?string $transition, string $slot = 'navigation'): ?string
     {
+        if ($this->buttons && ! str_starts_with($to, 'action:') && ! in_array($to, $this->localDestinations, true)) {
+            return $this->buttons->bindAt($slot, 'go', $to, $transition);
+        }
+
         return $transition === null ? "go('{$to}')" : "go('{$to}', '{$transition}')";
+    }
+
+    private static function navigationSpinner(): void
+    {
+        Collector::open('column', ['class' => 'w-[30] h-[30] rounded-full bg-[#181818] items-center justify-center']);
+        Collector::leaf('activity_indicator', ['size' => 'sm', 'color' => '#FFFFFF', 'a11y-label' => 'Loading screen']);
+        Collector::close();
     }
 
     private function nodes(array $nodes, bool $root = true, bool $backdrop = false, ?SharedValue $drag = null, array $rowAttrs = []): void
@@ -850,7 +877,8 @@ final class SuperNativeRenderer
                     $attrs['scroll-anchor'] = 'bottom';
                 }
                 if ($kind === 'pressable') {
-                    $attrs['_press'] = self::link($node['to'], $transition);
+                    $slot = 'link-'.(++$this->buttonIndex);
+                    $attrs['_press'] = $this->link($node['to'], $transition, $slot);
                 }
                 Collector::open($kind, $attrs);
                 $children = $node['children'] ?? [];
@@ -865,6 +893,11 @@ final class SuperNativeRenderer
                     && ($last['type'] ?? null) === 'scroll_view' && self::fullLayer($last)
                     && System::platform() === 'ios';
                 $this->nodes($children, false, $layers);
+                if ($kind === 'pressable' && $this->buttons?->loadingAt($slot)) {
+                    Collector::open('column', ['class' => 'absolute inset-0 items-center justify-center']);
+                    self::navigationSpinner();
+                    Collector::close();
+                }
                 Collector::close();
 
                 continue;
@@ -876,7 +909,7 @@ final class SuperNativeRenderer
                 }
             } elseif ($kind === 'image') {
                 if (isset($node['to'])) {
-                    $attrs['_press'] = self::link($node['to'], $transition);
+                    $attrs['_press'] = $this->link($node['to'], $transition);
                 }
                 $image = [
                     'src' => $input['src'] === 'jump:portrait' ? $this->portraitPath : $input['src'],
@@ -991,7 +1024,7 @@ final class SuperNativeRenderer
             } else {
                 // Never accept a callback or external destination from a snapshot.
                 if (! isset($props['disabled'])) {
-                    $props['_press'] = self::link($action['to'], $action['transition'] ?? null);
+                    $props['_press'] = $this->link($action['to'], $action['transition'] ?? null);
                 }
                 Collector::leaf('top_bar_action', $props);
             }
@@ -1022,7 +1055,7 @@ final class SuperNativeRenderer
                 'active' => $to === $path,
                 // Each tab hosts the same Jump component. Only go() handles preview paths.
                 'url' => '/supernative',
-                '_press' => self::link($to, $tab['transition'] ?? null),
+                '_press' => $this->link($to, $tab['transition'] ?? null),
             ]);
         }
         Collector::close();
@@ -1035,17 +1068,22 @@ final class SuperNativeRenderer
             $to = $tab['url'];
             $active = $to === $path;
             $color = $this->classes($active ? 'text-theme-primary' : 'text-theme-on-surface-variant');
-            Collector::open('pressable', ['class' => 'flex-1', '_press' => self::link($to, $tab['transition'] ?? null)]);
+            $slot = self::tabId($to);
+            Collector::open('pressable', ['class' => 'flex-1', '_press' => $this->link($to, $tab['transition'] ?? null, $slot)]);
             Collector::open('column', ['class' => 'w-full items-center gap-1 pb-2']);
             // Keep the active tab distinct even when the app's colors are similar.
             Collector::open('column', ['class' => $this->classes('w-9 h-1 rounded-full'.($active ? ' bg-theme-primary' : ''))]);
             Collector::close();
-            Collector::leaf('icon', [
-                'name' => self::icon($tab['icon'] ?? null) ?? 'circle',
-                'ios' => self::icon($tab['ios'] ?? null),
-                'size' => 20,
-                'class' => $color,
-            ]);
+            if ($this->buttons?->loadingAt($slot)) {
+                Collector::leaf('activity_indicator', ['size' => 'sm', 'a11y-label' => 'Loading tab']);
+            } else {
+                Collector::leaf('icon', [
+                    'name' => self::icon($tab['icon'] ?? null) ?? 'circle',
+                    'ios' => self::icon($tab['ios'] ?? null),
+                    'size' => 20,
+                    'class' => $color,
+                ]);
+            }
             Collector::leaf('text', ['font' => $this->tabFont, 'text' => $tab['label'] ?? '', 'class' => 'text-[11] text-center '.($active ? 'font-bold ' : 'font-medium ').$color]);
             Collector::close();
             Collector::close();

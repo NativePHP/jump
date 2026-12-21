@@ -6,12 +6,17 @@
         <column class="w-full flex-1 px-8 items-center justify-center gap-4">
             <text class="text-lg font-semibold text-theme-on-surface">Live data unavailable</text>
             <text class="text-center text-theme-on-surface-variant">{{ $readError }}</text>
-            <pressable @press="refreshLive" class="rounded-xl px-5 py-4 bg-theme-primary">
-                <text class="font-semibold text-theme-on-primary">Try again</text>
+            <pressable :_press="$buttons->bind('refreshLive')" class="rounded-xl px-5 py-4 bg-theme-primary">
+                <row class="items-center justify-center gap-2">
+                    @if ($buttons->loading('refreshLive'))
+                        <activity-indicator size="sm" color="#FFFFFF" a11y-label="Refreshing"/>
+                    @endif
+                    <text class="font-semibold text-theme-on-primary">Try again</text>
+                </row>
             </pressable>
         </column>
     @else
-        @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame, $canGoBack, $previewValues ?? [], $previewGestures ?? null))
+        @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame, $canGoBack, $previewValues ?? [], $previewGestures ?? null, $buttons))
     @endif
     @if ($data && ($toolsOpen || $readError || $needsAuth))
         @include('native.supernative-tools')
@@ -60,7 +65,7 @@
         @endif
     </bottom-sheet>
     @if (($data['live'] ?? false) && ! $needsAuth)
-        <bottom-sheet :visible="$liveOpen" title="Live data" @dismiss="closeLive" detents="large">
+        <bottom-sheet :visible="$liveOpen" title="Live data" :permanent="$buttons->busy()" @dismiss="closeLive" detents="large">
             @if ($liveOpen)
                 <scroll-view class="w-full h-full">
                     <column class="w-full gap-4 px-5 pt-4 pb-8">
@@ -75,18 +80,28 @@
                         @elseif ($confirmingLogout)
                             <text class="text-xl font-bold text-theme-on-surface">Log out of {{ $data['name'] ?? 'this app' }}?</text>
                             <text class="text-sm text-theme-on-surface-variant">{{ $authHost }}</text>
-                            @if ($authError)
+                            @if ($authError && !$buttons->busy())
                                 <text class="text-theme-destructive">{{ $authError }}</text>
                             @endif
-                            <pressable @press="submitAuth({{ $authGeneration }})" class="w-full py-4 items-center rounded-2xl bg-theme-destructive">
-                                <text class="font-semibold text-theme-on-primary">Confirm log out</text>
+                            <pressable :_press="$buttons->bind('submitAuth', $authGeneration)" class="w-full py-4 items-center rounded-2xl bg-theme-destructive">
+                                <row class="items-center justify-center gap-2">
+                                    @if ($buttons->loading('submitAuth', $authGeneration))
+                                        <activity-indicator size="sm" color="#FFFFFF" a11y-label="Logging out"/>
+                                    @endif
+                                    <text class="font-semibold text-theme-on-primary">Confirm log out</text>
+                                </row>
                             </pressable>
                         @elseif (! $editing)
                             @if ($readError)
                                 <text class="text-theme-destructive">{{ $readError }}</text>
                             @endif
-                            <pressable @press="refreshLive" class="w-full rounded-2xl bg-theme-primary py-4 items-center">
-                                <text class="font-semibold text-theme-on-primary">Refresh data</text>
+                            <pressable :_press="$buttons->bind('refreshLive')" class="w-full rounded-2xl bg-theme-primary py-4 items-center">
+                                <row class="items-center justify-center gap-2">
+                                    @if ($buttons->loading('refreshLive'))
+                                        <activity-indicator size="sm" color="#FFFFFF" a11y-label="Refreshing"/>
+                                    @endif
+                                    <text class="font-semibold text-theme-on-primary">Refresh data</text>
+                                </row>
                             </pressable>
                             @if ($frame && $frame->actions)
                                 <text class="text-sm font-semibold text-theme-on-surface-variant">Actions on this screen</text>
@@ -133,13 +148,18 @@
                                     </column>
                                 @endif
                             @endforeach
-                            @if ($writeError)
+                            @if ($writeError && !$buttons->busy())
                                 <text class="text-sm text-theme-destructive">{{ $writeError }}</text>
                             @endif
                             @if (! $writeBlocked)
                                 @if ($review !== null)
-                                    <pressable @press="sendAction" class="w-full py-4 items-center rounded-2xl {{ $deleting ? 'bg-theme-destructive' : 'bg-theme-primary' }}">
-                                        <text class="font-semibold text-theme-on-primary">{{ $deleting ? 'Delete' : 'Send' }}</text>
+                                    <pressable :_press="$buttons->bind('sendAction')" class="w-full py-4 items-center rounded-2xl {{ $deleting ? 'bg-theme-destructive' : 'bg-theme-primary' }}">
+                                        <row class="items-center justify-center gap-2">
+                                            @if ($buttons->loading('sendAction'))
+                                                <activity-indicator size="sm" color="#FFFFFF" a11y-label="Submitting"/>
+                                            @endif
+                                            <text class="font-semibold text-theme-on-primary">{{ $deleting ? 'Delete' : 'Send' }}</text>
+                                        </row>
                                     </pressable>
                                     @if ($action['fields'])
                                         <pressable @press="editAction" class="w-full py-3 items-center">

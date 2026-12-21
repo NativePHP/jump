@@ -107,7 +107,7 @@ test('the avatar opens local review and only an explicit upload sends the checke
     expect($copy)->toStartWith($this->root.'/jump-review-')
         ->and(file_exists($path))->toBeFalse()->and(file_get_contents($copy))->toBe($this->jpeg);
     Http::assertSentCount(3);
-    $preview->tap('Upload photo')->emitNative(ShakeDetected::class)->assertSee('Saved')->assertDontSee('Upload photo')->call('uploadProfilePhoto');
+    $preview->tap('Upload photo')->assertElement('activity_indicator')->wait()->emitNative(ShakeDetected::class)->assertSee('Saved')->assertDontSee('Upload photo')->call('uploadProfilePhoto');
     Http::assertSentCount(5);
     Http::assertSent(function (Request $request) {
         if ($request->url() !== PHOTO_PREVIEW_API.'/photo') {
@@ -184,7 +184,7 @@ test('an unconfirmed upload stays blocked without a duplicate request', function
     $preview = visitJumpProfile(upload: Http::response([], 504))->tap('My avatar');
     $id = jumpPhotoPicker($preview);
     $preview->emitNative(PhotoTaken::class, ['id' => $id, 'path' => jumpPhotoFile($this->jpeg)])
-        ->tap('Upload photo')->assertSee('Couldn’t confirm the upload')->assertDontSee('Upload photo')
+        ->tap('Upload photo')->assertElement('activity_indicator')->wait()->assertSee('Couldn’t confirm the upload')->assertDontSee('Upload photo')
         ->call('uploadProfilePhoto')->call('sendAction')->call('chooseProfilePhoto', 'camera')
         ->assertNativeCalledTimes('Camera.GetPhoto', 1);
     Http::assertSentCount(4);
