@@ -232,7 +232,7 @@ it('uses the live title and routes a native bar action only to the preview graph
     $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail)->push($frame), platform: 'ios');
     $preview->assertNavAction('sn-action-0')->assertDontSee('Legacy fallback');
     expect($preview->tree()['props']['title'])->toBe('People');
-    $preview->tap('sn-action-0')->assertSee('Details loaded');
+    $preview->tap('sn-action-0')->assertSee('Loading screen')->wait()->assertSee('Details loaded');
     expect($preview->tree()['props']['title'])->toBe('Online');
     $preview->pressBack()->assertSee('Current events');
     expect(liveJumpRequests('action'))->toBeEmpty();
@@ -313,13 +313,26 @@ test('the iOS tab style changes on a poll without leaving the current preview sc
     $preview = liveJumpPreview(Http::sequence()->push($first)->push($second)->push($second)
         ->push($first)->push($second)->push($second), frames: $frames, platform: 'ios');
 
-    $preview->assertMissingElement('native_root_tabs')->tap('Details')->assertSee($detail)
+    $preview->assertMissingElement('native_root_tabs')->tap('Details');
+    if ($live) {
+        $preview->assertSee('Loading tab')->wait();
+    } else {
+        $preview->assertMissingElement('activity_indicator');
+    }
+    $preview->assertSee($detail)
         ->firePoll('refreshPreview')->assertSee($detail)
         ->assertElement('native_root_tabs')->assertTabActive('Details')
         ->assertHasTab('Events');
     expect($preview->tree()['props'])->toMatchArray(['current_uri' => '/supernative', 'tab_highlight' => 'sn-s2']);
-    $preview->tap('sn-s1')->assertTabActive('Events')->assertSee($live ? 'Live events' : 'Upcoming events')
-        ->tap('sn-s2')->assertTabActive('Details')->assertSee($detail)
+    $preview->tap('sn-s1');
+    if ($live) {
+        $preview->assertSee('Loading screen')->wait();
+    }
+    $preview->assertTabActive('Events')->assertSee($live ? 'Live events' : 'Upcoming events')->tap('sn-s2');
+    if ($live) {
+        $preview->assertSee('Loading screen')->wait();
+    }
+    $preview->assertTabActive('Details')->assertSee($detail)
         ->firePoll('refreshPreview')->assertSee($detail)->assertMissingElement('native_root_tabs')
         ->assertSee('Events')->assertSee('Details');
     expect(array_column($preview->tree()['children'], 'ref'))->toContain('sn-solid-tabs');
@@ -501,7 +514,7 @@ test('rescanning a local Jump code uses the launcher’s existing exit coaching'
     $id = scanFromPreviewStatus($screen);
     $screen->emitNative(CodeScanned::class, ['data' => $code, 'format' => 'qr', 'id' => $id])
         ->assertWentBack()->goBack()->assertSet('showExitHint', true)->assertNativeNotCalled('JumpClient.Connect')
-        ->press('connectPending')->assertNativeCalled('JumpClient.Connect', fn ($params) => $params['host'] === '10.0.0.11' && $params['port'] === '3000');
+        ->tap('Got it — Jump in')->assertElement('activity_indicator')->wait()->assertNativeCalled('JumpClient.Connect', fn ($params) => $params['host'] === '10.0.0.11' && $params['port'] === '3000');
     expect(app()->bound('jump.pending-local'))->toBeFalse()->and(jumpPreviewRequests())->toHaveCount(1);
 })->with(['jump://connect?host=10.0.0.11&port=3000', '{"host":"10.0.0.11","port":3000}']);
 
@@ -789,12 +802,12 @@ test('a live grant loads only the active screen on navigation, manual refresh an
         ->push(liveJumpScreen('Updated', 1))->push(liveJumpScreen('Refreshed', 1))
         ->push(liveJumpScreen('Back at home')), null, $frames)
         ->assertSee('Current events')->assertDontSee('Sample list')->assertDontSee('Done')->emitNative(ShakeDetected::class)->assertSee('Live')
-        ->tap('View event')->assertSee('Details')->assertDontSee('Current events')
+        ->tap('View event')->assertElement('activity_indicator')->wait()->assertSee('Details')->assertDontSee('Current events')
         ->firePoll('refreshPreview')->assertSee('Details')
         ->firePoll('refreshPreview')->assertSee('Updated')
         ->tap('Live')->assertSee('Alex (demo)')->assertSee('Remove event')
-        ->tap('Refresh data')->assertSee('Refreshed')
-        ->tap('Return to list')->assertSee('Back at home');
+        ->tap('Refresh data')->assertElement('activity_indicator')->wait()->assertSee('Refreshed')
+        ->tap('Return to list')->assertElement('activity_indicator')->wait()->assertSee('Back at home');
     $reads = liveJumpRequests('live');
     expect(array_map(fn ($request) => $request->data(), $reads))
         ->toBe(array_map(fn ($path) => ['screen' => $path], ['/s1', '/s2', '/s2', '/s2', '/s1']));
@@ -816,7 +829,7 @@ test('a live action opens a native form and sends only reviewed values after exp
         ->call('go', '/s2')->call('openComment')->assertDontSee('Send to AI');
     expect(liveJumpRequests())->toBeEmpty();
     expect(json_encode($preview->tree(), JSON_THROW_ON_ERROR))->not->toContain(str_repeat('d', 64), hash('sha256', 'update'));
-    $preview->tap('Send')->emitNative(ShakeDetected::class)->assertSee('Saved')->assertSee('Renamed')->call('sendAction');
+    $preview->tap('Send')->assertElement('activity_indicator')->wait()->emitNative(ShakeDetected::class)->assertSee('Saved')->assertSee('Renamed')->call('sendAction');
     $writes = liveJumpRequests();
     expect($writes)->toHaveCount(1);
     $body = json_decode($writes[0]->body(), true, flags: JSON_THROW_ON_ERROR);
@@ -855,7 +868,7 @@ test('deletion always needs explicit local confirmation, including an action wit
         ->tap('Cancel')->call('sendAction')->tap('Live')->tap('Remove event')->dismissSheet('closeLive')
         ->tap('Live')->tap('Remove event');
     expect(liveJumpRequests())->toBeEmpty();
-    $preview->tap('Delete')->assertSee('Saved');
+    $preview->tap('Delete')->assertElement('activity_indicator')->wait()->assertSee('Saved');
     expect(liveJumpRequests())->toHaveCount(1)->and(liveJumpRequests()[0]->body())->toContain('"values":{}');
 });
 
@@ -868,10 +881,10 @@ test('sample previews cannot read or write live data via UI or crafted taps', fu
 
 test('live failure never falls back to a sample or an older screen and the user can manually recover', function () {
     liveJumpPreview(Http::sequence()->push(liveJumpScreen())->pushStatus(502)->pushStatus(403)->push(liveJumpScreen('Ready', 1)))
-        ->tap('View event')->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Sample detail')
+        ->tap('View event')->assertElement('activity_indicator')->wait()->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Sample detail')
         ->assertDontSee('Comment')->call('go', 'action:23')->assertDontSee('Review changes')
-        ->tap('Try again')->assertSee('Sign in to the app in SuperNative, then scan a new live preview code.')
-        ->tap('Try again')->assertSee('Ready')->emitNative(ShakeDetected::class)->assertSee('Comment')->assertDontSee('Live data unavailable');
+        ->tap('Try again')->assertElement('activity_indicator')->wait()->assertSee('Sign in to the app in SuperNative, then scan a new live preview code.')
+        ->tap('Try again')->assertElement('activity_indicator')->wait()->assertSee('Ready')->emitNative(ShakeDetected::class)->assertSee('Comment')->assertDontSee('Live data unavailable');
     expect(liveJumpRequests())->toBeEmpty();
 });
 
@@ -922,12 +935,12 @@ test('an edited action cannot be sent after the target account, action or screen
 test('network failures keep an unchanged write id and never retry automatically', function () {
     $preview = liveJumpPreview(Http::response(liveJumpScreen()), Http::sequence()
         ->pushStatus(504)->pushStatus(502)->pushStatus(422)->pushStatus(409))
-        ->tap('Update event')->input('live-field-0', 'Twilight')->tap('Review changes')->tap('Send')
+        ->tap('Update event')->input('live-field-0', 'Twilight')->tap('Review changes')->tap('Send')->assertElement('activity_indicator')->wait()
         ->assertSee('Couldn’t confirm the change. Check your live data before trying again.')
         ->firePoll('refreshPreview');
     expect(liveJumpRequests())->toHaveCount(1);
-    $preview->tap('Send')->tap('Send')->assertSee('The app rejected the change. Check your entries and try again.')
-        ->tap('Edit values')->input('live-field-0', 'Daybreak')->tap('Review changes')->tap('Send')
+    $preview->tap('Send')->assertElement('activity_indicator')->wait()->tap('Send')->assertElement('activity_indicator')->wait()->assertSee('The app rejected the change. Check your entries and try again.')
+        ->tap('Edit values')->input('live-field-0', 'Daybreak')->tap('Review changes')->tap('Send')->assertElement('activity_indicator')->wait()
         ->assertSee('This action changed or its result is uncertain. Refresh to check your data.')
         ->assertDontSee('Send')->assertDontSee('Current events')->call('sendAction');
     $ids = array_map(fn ($request) => $request->data()['request_id'], liveJumpRequests());
@@ -936,7 +949,7 @@ test('network failures keep an unchanged write id and never retry automatically'
 
 test('an expired live grant clears pending form data and cannot be retried', function (int $status) {
     liveJumpPreview(Http::response(liveJumpScreen()), Http::response([], $status))
-        ->tap('Update event')->input('live-field-0', 'Private draft')->tap('Review changes')->tap('Send')
+        ->tap('Update event')->input('live-field-0', 'Private draft')->tap('Review changes')->tap('Send')->assertElement('activity_indicator')->wait()
         ->assertSee('Return to Jump')->assertDontSee('Private draft')->assertDontSee('Live')
         ->call('sendAction')->call('refreshLive')->firePoll('refreshPreview');
     expect(liveJumpRequests())->toHaveCount(1)->and(liveJumpRequests('live'))->toHaveCount(1);
@@ -946,7 +959,7 @@ test('a live comment uses the displayed screen identity and remains separate fro
     $live = liveJumpScreen('Details', 1);
     $live['screen']['name'] = 'Friday swim';
     liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push($live))
-        ->tap('View event')->emitNative(ShakeDetected::class)->tap('Comment')->assertSee('Friday swim')->call('openLive')
+        ->tap('View event')->assertElement('activity_indicator')->wait()->emitNative(ShakeDetected::class)->tap('Comment')->assertSee('Friday swim')->call('openLive')
         ->call('refreshLive')->call('openAction', 24)->assertDontSee('Delete')
         ->input('comment', 'Move this date')->tap('Send to AI')->assertSee('Comment sent');
     expect(liveJumpRequests())->toBeEmpty()->and(liveJumpRequests('live'))->toHaveCount(2)
@@ -1020,7 +1033,7 @@ it('marks the active live preview, never a sample or the next screen', function 
     $detail['screen']['header_background'] = 'bg-black';
     $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail), platform: 'ios');
     expect($preview->tree()['props']['ref'] ?? null)->toBe('jump-supernative-header-7455AA-151515');
-    $preview->tap('View event')->assertSee('Next');
+    $preview->tap('View event')->assertSee('Loading screen')->wait()->assertSee('Next');
     expect($preview->tree()['props']['ref'] ?? '')->toBe('jump-supernative-header-000000-000000');
 });
 
@@ -1103,7 +1116,7 @@ it('uses the live screen color and ignores a nested card color when leaving it',
     $detail['screen']['nodes'][0]['attrs']['class'] = 'bg-[#EF1234]';
     $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail), platform: 'ios');
     expect($preview->tree()['style']['bg_color'])->toBe('#204162');
-    $preview->tap('View event')->assertSee('Real detail');
+    $preview->tap('View event')->assertElement('activity_indicator')->wait()->assertSee('Real detail');
     expect($preview->tree()['style']['bg_color'])->not->toBe('#204162', '#EF1234')
         ->and($preview->tree()['layout']['safe_area'])->toBe(1);
 });
@@ -1366,3 +1379,18 @@ it('rejects undeclared row action destinations and malformed menu options', func
     $frame['screen']['nodes'][0]['row_actions'] = [$change + jumpRowAction('menu', 'Save', 'action:23')];
     liveJumpPreview(Http::response($frame))->assertSee('Live data unavailable');
 })->with([[['target' => 'action:99']], [['target' => "go('back')"]], [['group' => 'callback']], [['color' => 'red;']], [['confirm' => 'yes']]]);
+
+it('spins only on the live button tapped when two buttons open the same destination', function (string $platform) {
+    $frame = liveJumpScreen();
+    $frame['screen']['nodes'][] = [
+        'type' => 'pressable', 'to' => '/s2',
+        'children' => [['type' => 'text', 'attrs' => ['text' => 'View from footer']]],
+    ];
+    $preview = liveJumpPreview(Http::sequence()->push($frame)->push(liveJumpScreen('Fresh detail', 1)), platform: $platform);
+    $preview->tap('View from footer')->assertElement('pressable', fn ($node) => ($node['children'][0]['props']['text'] ?? '') === 'View from footer'
+        && str_contains(json_encode($node), '"activity_indicator"'));
+    expect(substr_count(json_encode($preview->tree()), '"activity_indicator"'))->toBe(1);
+    expect(liveJumpRequests('live'))->toHaveCount(1);
+    $preview->wait()->assertSee('Fresh detail')->assertMissingElement('activity_indicator');
+    expect(liveJumpRequests('live'))->toHaveCount(2);
+})->with(['android', 'ios']);

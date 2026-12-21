@@ -6,6 +6,7 @@ namespace App\NativeComponents;
 
 use App\NativeComponents\Concerns\HandlesSuperNativeAuth;
 use App\NativeComponents\Concerns\HandlesSuperNativePhoto;
+use App\NativeComponents\Concerns\HasRequestButtons;
 use App\Support\JumpCode;
 use App\Support\SuperNativeControls;
 use App\Support\SuperNativeGestures;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use InvalidArgumentException;
+use Native\Mobile\Attributes\Lazy;
 use Native\Mobile\Attributes\On;
 use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\Layouts\Builders\TabBarOptions;
@@ -32,10 +34,12 @@ use NativePHP\JumpClient\Facades\JumpClient;
 use NativePHP\MediaPlayer\Facades\MediaPlayer;
 use Throwable;
 
+#[Lazy]
 final class SuperNativePreview extends NativeComponent
 {
     use HandlesSuperNativeAuth;
     use HandlesSuperNativePhoto;
+    use HasRequestButtons;
 
     // The QR carries a single-use ticket. It can never choose a host or a route.
     private const BASE = 'https://app.supernative.app/jump';

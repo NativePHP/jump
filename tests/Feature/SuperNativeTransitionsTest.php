@@ -134,7 +134,9 @@ it('waits for a verified live screen before animating and skips failed reads', f
     $trail['screen']['enter'] = 'slide_from_bottom';
     $reads = Http::sequence()->push($frame(0))->push($trail)->push('', 409);
     previewTransitions($data, live: $reads)
-        ->tap('Open')->assertNavTitle('Trail')
+        ->tap('Open')->assertElement('activity_indicator')->assertNavTitle('Trips')
+        ->assertNativeNotCalled('NativeUI.Transition.Set')
+        ->wait()->assertMissingElement('activity_indicator')->assertNavTitle('Trail')
         ->assertNativeCalled('NativeUI.Transition.Set', fn ($p) => $p['type'] === 'slide_from_bottom')
         ->pressBack()->assertNativeCalledTimes('NativeUI.Transition.Set', 1);
 });

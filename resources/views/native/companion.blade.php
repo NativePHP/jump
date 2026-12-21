@@ -15,17 +15,25 @@
 <column class="w-full h-full bg-[#090909]">
     <column class="safe-area w-full flex-1 items-center">
         <row class="w-full max-w-[540] items-center justify-between px-5 pt-1">
-            <pressable @press="leave" ref="companion-back">
+            <pressable :_press="$screen === 'project' ? $buttons->bind('leave') : 'leave'" ref="companion-back">
                 <row class="items-center h-[48] gap-1 pr-4">
-                    <native:icon :ios="App\Icons\Ios::ChevronLeft" :android="App\Icons\Android::ArrowBack" :size="17" color="#FFAB76"/>
+                    @if ($buttons->loading('leave'))
+                        <activity-indicator size="sm" color="#FFAB76" a11y-label="Refreshing apps"/>
+                    @else
+                        <native:icon :ios="App\Icons\Ios::ChevronLeft" :android="App\Icons\Android::ArrowBack" :size="17" color="#FFAB76"/>
+                    @endif
                     <text class="text-base font-medium text-[#FFAB76]">{{ $back }}</text>
                 </row>
             </pressable>
             @if (in_array($screen, ['library', 'project', 'requests', 'activity', 'build', 'history']))
                 <row class="items-center">
-                    <pressable @press="refresh" a11y-label="Refresh" ref="refresh">
+                    <pressable :_press="$buttons->bind('refresh')" a11y-label="Refresh" ref="refresh">
                         <row class="w-[44] h-[44] items-center justify-center">
-                            <native:icon :ios="App\Icons\Ios::ArrowClockwise" :android="App\Icons\Android::Refresh" :size="19" color="#D5D2CE"/>
+                            @if ($buttons->loading('refresh'))
+                                <activity-indicator size="sm" color="#FFAB76" a11y-label="Refreshing"/>
+                            @else
+                                <native:icon :ios="App\Icons\Ios::ArrowClockwise" :android="App\Icons\Android::Refresh" :size="19" color="#D5D2CE"/>
+                            @endif
                         </row>
                     </pressable>
                     @if ($screen === 'library')
@@ -49,15 +57,18 @@
                             <text class="w-full text-3xl font-semibold tracking-tight text-[#FCFBF8]">{{ $title }}</text>
                         </column>
                     @endif
-                    @if ($notice)
+                    @if ($notice && !$buttons->busy())
                         <text class="w-full text-base text-[#FFAD7A]">{{ $notice }}</text>
                     @endif
                     @if ($screen === 'login')
                         <text class="text-sm text-[#BDB6AE]">SUPERNATIVE</text>
                         <text font="editorial" class="text-[40] text-[#FCFBF8]">Connect Jump</text>
                         <text class="text-base text-[#D5CFC9]">Sign in through your browser to create apps, open previews and review requests from your assistants.</text>
-                        <pressable @press="startLogin" class="w-full">
-                            <row class="w-full py-4 items-center justify-center bg-[#FF9959] rounded-full">
+                        <pressable :_press="$buttons->bind('startLogin')" class="w-full">
+                            <row class="w-full py-4 items-center justify-center bg-[#FF9959] rounded-full gap-2">
+                                @if ($buttons->loading('startLogin'))
+                                    <activity-indicator size="sm" color="#20120A" a11y-label="Opening sign-in"/>
+                                @endif
                                 <text class="text-base font-semibold text-[#18100B]">Sign in with SuperNative</text>
                             </row>
                         </pressable>

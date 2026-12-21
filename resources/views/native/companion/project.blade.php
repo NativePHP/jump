@@ -2,9 +2,13 @@
     @include('native.companion.identity', ['project' => $appInfo, 'large' => true])
 </row>
 @if ($appInfo['preview'])
-    <pressable @press="preview" class="w-full">
+    <pressable :_press="$buttons->bind('preview')" class="w-full">
         <row class="w-full items-center justify-center gap-2 py-4 rounded-full bg-[#FF9959]">
-            <native:icon :ios="App\Icons\Ios::PlayFill" :android="App\Icons\Android::PlayArrow" :size="17" color="#20120A"/>
+            @if ($buttons->loading('preview'))
+                <activity-indicator size="sm" color="#20120A" a11y-label="Opening preview"/>
+            @else
+                <native:icon :ios="App\Icons\Ios::PlayFill" :android="App\Icons\Android::PlayArrow" :size="17" color="#20120A"/>
+            @endif
             <text class="text-base font-semibold text-[#20120A]">Open preview</text>
         </row>
     </pressable>

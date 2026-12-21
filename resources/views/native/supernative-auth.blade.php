@@ -33,12 +33,17 @@
                 </column>
             @endif
         </column>
-        @if ($authError)
+        @if ($authError && !$buttons->busy())
             <text class="text-sm text-theme-destructive">{{ $authError }}</text>
         @endif
         @if (! $updating)
-            <pressable @press="submitAuth({{ $authGeneration }})" class="w-full items-center py-4 rounded-2xl bg-[{{ $authColor }}]">
-                <text class="font-semibold {{ $authInk }}">{{ $authPage === 'forgot' ? 'Send reset link' : $authTitle }}</text>
+            <pressable :_press="$buttons->bind('submitAuth', $authGeneration)" class="w-full items-center py-4 rounded-2xl bg-[{{ $authColor }}]">
+                <row class="items-center justify-center gap-2">
+                    @if ($buttons->loading('submitAuth', $authGeneration))
+                        <activity-indicator size="sm" color="{{ $authInk === 'text-black' ? '#111111' : '#FFFFFF' }}" a11y-label="Submitting"/>
+                    @endif
+                    <text class="font-semibold {{ $authInk }}">{{ $authPage === 'forgot' ? 'Send reset link' : $authTitle }}</text>
+                </row>
             </pressable>
             @if ($authPage === 'login')
                 <row class="w-full items-center justify-between">

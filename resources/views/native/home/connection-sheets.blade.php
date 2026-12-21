@@ -3,14 +3,18 @@
         <column class="w-full px-5 pt-5 pb-8 gap-1">
             <text class="text-2xl font-semibold text-theme-on-surface pb-2">Nearby servers</text>
             @forelse ($servers as $server)
-                <pressable @press="connect('{{ $server['host'] }}', '{{ $server['port'] }}')">
+                <pressable :_press="$buttons->bind('connect', $server['host'], $server['port'])">
                     <row class="w-full items-center gap-3 py-3">
                         <native:icon :ios="App\Icons\Ios::Wifi" :android="App\Icons\Android::Wifi" :size="18" color="#FF985B"/>
                         <column class="flex-1 gap-1">
                             <text class="text-base font-medium text-theme-on-surface">{{ $server['name'] }}</text>
                             <text class="text-xs font-mono text-theme-on-surface-variant">{{ $server['host'] }}:{{ $server['port'] }}</text>
                         </column>
-                        <native:icon :ios="App\Icons\Ios::ArrowRight" :android="App\Icons\Android::ArrowForward" :size="14" color="#FF985B"/>
+                        @if ($buttons->loading('connect', $server['host'], $server['port']))
+                            <activity-indicator size="sm" color="#FFAB76" a11y-label="Connecting"/>
+                        @else
+                            <native:icon :ios="App\Icons\Ios::ArrowRight" :android="App\Icons\Android::ArrowForward" :size="14" color="#FF985B"/>
+                        @endif
                     </row>
                 </pressable>
             @empty
@@ -46,8 +50,11 @@
                 <checkbox :value="$dontShowExitHintAgain" label="Don't show this again" @change="setDontShowExitHintAgain"/>
             </row>
 
-            <pressable @press="connectPending">
-                <row class="w-full items-center justify-center py-4 bg-[#FF752F] rounded-full">
+            <pressable :_press="$buttons->bind('connectPending')">
+                <row class="w-full items-center justify-center py-4 bg-[#FF752F] rounded-full gap-2">
+                    @if ($buttons->loading('connectPending'))
+                        <activity-indicator size="sm" color="#100B08" a11y-label="Connecting"/>
+                    @endif
                     <text class="text-base font-bold text-[#100B08]">Got it — Jump in</text>
                 </row>
             </pressable>

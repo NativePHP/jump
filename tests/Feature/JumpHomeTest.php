@@ -54,7 +54,7 @@ test('the launcher accepts current CLI and older local QR formats through the sa
         ->emitNative(CodeScanned::class, ['data' => $code, 'format' => 'qr'])
         ->assertSet('invalidCode', false)->assertSet('showExitHint', true)
         ->assertNativeNotCalled('JumpClient.Connect')
-        ->press('connectPending')
+        ->tap('Got it — Jump in')->assertElement('activity_indicator')->wait()
         ->assertNativeCalled('JumpClient.Connect', fn (array $params) => $params['host'] === '192.168.1.2' && $params['port'] === '3000');
 })->with([
     'jump://connect?host=192.168.1.2&port=3000',
@@ -86,10 +86,10 @@ test('LAN discovery updates in place and still gates the first local session', f
     Native::visit('/')->press('toggleServers')->assertSet('showServers', true)
         ->emitNative(ServerFound::class, $server)->assertSee('1 server nearby')->assertSee('Local preview')
         ->emitNative(ServerLost::class, $server)->assertSet('showServers', false)->assertSee('Nearby servers')
-        ->emitNative(ServerFound::class, $server)->press('toggleServers')->tap('Local preview')
+        ->emitNative(ServerFound::class, $server)->press('toggleServers')->tap('Local preview')->assertElement('activity_indicator')->wait()
         ->assertSet('showServers', false)->assertSet('showExitHint', true)
         ->assertNativeNotCalled('JumpClient.Connect')
-        ->press('connectPending')->assertNativeCalled('JumpClient.Connect');
+        ->tap('Got it — Jump in')->assertElement('activity_indicator')->wait()->assertNativeCalled('JumpClient.Connect');
 });
 
 test('Android uses light icons on both dark Jump screens and restores the configured style in previews', function () {
@@ -113,3 +113,11 @@ test('Android uses light icons on both dark Jump screens and restores the config
         File::deleteDirectory($temp);
     }
 });
+
+test('launcher and retry controls show progress before starting server work', function (string $platform) {
+    Http::fake(['*' => Http::response('', 503)]);
+    Native::visit('/', platform: $platform)->tap('My apps')->assertSee('Loading apps')
+        ->assertNoNavigation()->wait()->assertNavigatedTo('/companion');
+    Native::visit('/videos', platform: $platform)->tap('Retry')->assertSee('Loading videos')
+        ->wait()->assertMissingElement('activity_indicator')->assertSee('Retry');
+})->with(['ios', 'android']);

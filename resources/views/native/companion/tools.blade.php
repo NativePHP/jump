@@ -21,8 +21,11 @@
                 <text class="text-base font-semibold text-[#20120A]">Review build and deployment</text>
             </row>
         </pressable>
-        <pressable @press="reviewRelease" class="w-full">
-            <row class="w-full py-4 justify-center rounded-full bg-[#272522]">
+        <pressable :_press="$buttons->bind('reviewRelease')" class="w-full">
+            <row class="w-full py-4 justify-center rounded-full bg-[#272522] items-center gap-2">
+                @if ($buttons->loading('reviewRelease'))
+                    <activity-indicator size="sm" color="#FFAB76" a11y-label="Checking builds"/>
+                @endif
                 <text class="text-base font-medium text-white">Review store builds</text>
             </row>
         </pressable>
@@ -48,7 +51,14 @@
         </column>
     @else
         <text class="w-full text-base text-[#D5CFC9]">Connect daily reports to see active users, downloads and revenue.</text>
-        <pressable @press="connections" class="py-3"><text class="text-base font-medium text-[#FFAB76]">Devices and AI assistants</text></pressable>
+        <pressable :_press="$buttons->bind('connections')" class="py-3">
+            <row class="items-center justify-center gap-2">
+                @if ($buttons->loading('connections'))
+                    <activity-indicator size="sm" color="#FFAB76" a11y-label="Opening connections"/>
+                @endif
+                <text class="text-base font-medium text-[#FFAB76]">Devices and AI assistants</text>
+            </row>
+        </pressable>
     @endif
 @elseif ($screen === 'history')
     @if ($appInfo['versions'])
@@ -58,11 +68,15 @@
                 @if (!$loop->first)
                     <column class="w-full h-[1] bg-[#30302F]"/>
                 @endif
-                <pressable @press="preview({{ $version['number'] }})" class="w-full">
+                <pressable :_press="$buttons->bind('preview', $version['number'])" class="w-full">
                     <row class="w-full items-center py-4 gap-3">
                         <text class="font-semibold text-base text-[#FFAB76]">{{ 'V'.$version['number'] }}</text>
                         <text class="flex-1 text-base text-white">{{ $version['summary'] }}</text>
-                        <native:icon :ios="App\Icons\Ios::PlayFill" :android="App\Icons\Android::PlayArrow" :size="15" color="#FFAB76"/>
+                        @if ($buttons->loading('preview', $version['number']))
+                            <activity-indicator size="sm" color="#FFAB76" a11y-label="Opening version"/>
+                        @else
+                            <native:icon :ios="App\Icons\Ios::PlayFill" :android="App\Icons\Android::PlayArrow" :size="15" color="#FFAB76"/>
+                        @endif
                     </row>
                 </pressable>
             @endforeach

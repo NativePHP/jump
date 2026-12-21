@@ -27,18 +27,24 @@
                 <column class="w-full h-[1] bg-[#30302F]"/>
             @endif
             <row class="w-full items-center gap-2">
-                <pressable @press="openApp('{{ $item['id'] }}')" class="flex-1" a11y-label="{{ $item['name'] }} details">
+                <pressable :_press="$buttons->bind('openApp', $item['id'])" class="flex-1" a11y-label="{{ $item['name'] }} details">
                     <row class="w-full items-center gap-3 py-4">
                         @include('native.companion.identity', ['project' => $item, 'large' => false])
-                        @if (!$item['preview'])
+                        @if ($buttons->loading('openApp', $item['id']))
+                            <activity-indicator size="sm" color="#FFAB76" a11y-label="Opening {{ $item['name'] }}"/>
+                        @elseif (!$item['preview'])
                             <native:icon :ios="App\Icons\Ios::ChevronRight" :android="App\Icons\Android::ChevronRight" :size="15" color="#A19D99"/>
                         @endif
                     </row>
                 </pressable>
                 @if ($item['preview'])
-                    <pressable @press="quickPreview('{{ $item['id'] }}')" a11y-label="Preview {{ $item['name'] }}" ref="preview-{{ $item['id'] }}">
+                    <pressable :_press="$buttons->bind('quickPreview', $item['id'])" a11y-label="Preview {{ $item['name'] }}" ref="preview-{{ $item['id'] }}">
                         <row class="items-center justify-center rounded-full w-[44] h-[44] bg-[#33251D]">
-                            <native:icon :ios="App\Icons\Ios::PlayFill" :android="App\Icons\Android::PlayArrow" :size="17" color="#FFAA73"/>
+                            @if ($buttons->loading('quickPreview', $item['id']))
+                                <activity-indicator size="sm" color="#FFAB76" a11y-label="Opening preview"/>
+                            @else
+                                <native:icon :ios="App\Icons\Ios::PlayFill" :android="App\Icons\Android::PlayArrow" :size="17" color="#FFAA73"/>
+                            @endif
                         </row>
                     </pressable>
                 @endif
@@ -57,11 +63,25 @@
 @if ($account['page'] > 1 || $account['more'])
     <row class="w-full items-center justify-between">
         @if ($account['page'] > 1)
-            <pressable @press="nextPage(-1)" class="py-3"><text class="text-base text-[#FFAC78]">Previous</text></pressable>
+            <pressable :_press="$buttons->bind('nextPage', -1)" class="py-3">
+                <row class="items-center justify-center gap-2">
+                    @if ($buttons->loading('nextPage', -1))
+                        <activity-indicator size="sm" color="#FFAB76" a11y-label="Loading apps"/>
+                    @endif
+                    <text class="text-base text-[#FFAC78]">Previous</text>
+                </row>
+            </pressable>
         @endif
         <text class="text-sm text-[#BDB6AE]">{{ 'Page '.$account['page'] }}</text>
         @if ($account['more'])
-            <pressable @press="nextPage(1)" class="py-3"><text class="text-base text-[#FFAC78]">More apps</text></pressable>
+            <pressable :_press="$buttons->bind('nextPage', 1)" class="py-3">
+                <row class="items-center justify-center gap-2">
+                    @if ($buttons->loading('nextPage', 1))
+                        <activity-indicator size="sm" color="#FFAB76" a11y-label="Loading apps"/>
+                    @endif
+                    <text class="text-base text-[#FFAC78]">More apps</text>
+                </row>
+            </pressable>
         @endif
     </row>
 @endif
