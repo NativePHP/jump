@@ -64,6 +64,8 @@ final class SuperNativePreview extends NativeComponent
 
     private bool $updating = false;
 
+    private bool $editProgressHidden = false;
+
     private array $history = [];
 
     private ?string $lastSimulatorVisit = null;
@@ -229,6 +231,12 @@ final class SuperNativePreview extends NativeComponent
         $this->editResult = null;
     }
 
+    public function dismissEditProgress(): void
+    {
+        // Only hide the notice. The live write and capture guards stay in place.
+        $this->editProgressHidden = $this->updating;
+    }
+
     /**
      * Apply each simulator visit once. Repeated relay responses must not pull
      * someone back after they navigate independently on the phone. Only change
@@ -323,6 +331,9 @@ final class SuperNativePreview extends NativeComponent
             // its last complete frame, navigation stack, draft and validator.
             if ($response->status() === 202 && $response->json('updating') === true) {
                 $this->editResult = null;
+                if (! $this->updating) {
+                    $this->editProgressHidden = false;
+                }
                 $this->updating = true;
                 $this->missed = 0;
                 $this->message = $this->snapshot ? null : 'SuperNative is updating the preview…';
@@ -1150,6 +1161,9 @@ final class SuperNativePreview extends NativeComponent
             'data' => $this->snapshot, 'path' => $this->current, 'previewValues' => $this->previewValues,
             'previewGestures' => $this->gestures ??= new SuperNativeGestures,
             'updating' => $this->updating, 'screenName' => $this->screenName(), 'sendingComment' => $this->sendingComment,
+            'showEditProgress' => $this->updating && ! $this->editProgressHidden && ! $this->commentTarget
+                && ! $this->liveOpen && ! $this->needsAuth() && ! $this->readError,
+            'reconnecting' => $this->missed > 0,
             'message' => $this->message, 'canGoBack' => (bool) $this->history,
             'commentTarget' => $this->commentTarget, 'hasScreenshot' => $this->screenshot !== null,
             'commentError' => $this->commentError, 'screenUnavailable' => $this->screenUnavailable,
