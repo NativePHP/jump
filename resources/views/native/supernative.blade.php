@@ -21,6 +21,20 @@
     @if ($data && ($toolsOpen || $readError || $needsAuth))
         @include('native.supernative-tools')
     @endif
+    @if ($data && ! ($data['live'] ?? false) && ! $updating && ($sample = $previewGestures?->samples->pending()))
+        <bottom-sheet :visible="true" title="Preview only" :_dismiss="'finishSample(\''.$sample['id'].'\')'" detents="medium">
+            <column class="w-full gap-4 px-5 pt-4 pb-8">
+                <text class="text-lg font-semibold text-theme-on-surface">{{ $sample['label'] }}?</text>
+                <text class="text-sm text-theme-on-surface-variant">This only affects your preview. Nothing will be sent to a server.</text>
+                <pressable :_press="'finishSample(\''.$sample['id'].'\', true)'" class="w-full h-14 justify-center items-center rounded-2xl bg-theme-primary">
+                    <text class="font-semibold text-theme-on-primary">Confirm {{ $sample['label'] }}</text>
+                </pressable>
+                <pressable :_press="'finishSample(\''.$sample['id'].'\')'" class="w-full py-3 items-center">
+                    <text class="font-semibold text-theme-on-surface-variant">Cancel</text>
+                </pressable>
+            </column>
+        </bottom-sheet>
+    @endif
     <bottom-sheet :visible="$commentTarget !== null" title="Add comment" :permanent="$sendingComment" @dismiss="closeComment" detents="large">
         @if ($commentTarget)
             <scroll-view class="w-full h-full">

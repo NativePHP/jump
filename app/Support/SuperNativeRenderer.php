@@ -57,6 +57,8 @@ final class SuperNativeRenderer
 
     private array $destinations = [];
 
+    private bool $hasSamples = false;
+
     private ?string $tabFont;
 
     /** @var array<string, true> */
@@ -111,8 +113,23 @@ final class SuperNativeRenderer
     {
         $renderer = new self($data);
         foreach ($renderer->screens as $screen) {
+            $renderer->destinations = [];
             $renderer->checkScreen($screen);
+            if (! ($data['live'] ?? false)) {
+                $renderer->sampleScreen($screen, new SuperNativeSamples);
+            }
         }
+    }
+
+    private function sampleScreen(array $screen, SuperNativeSamples $samples): array
+    {
+        if ($this->hasSamples) {
+            $screen = $samples->expand($screen);
+            $this->destinations = $samples->destinations();
+            $this->checkScreen($screen);
+        }
+
+        return $screen;
     }
 
     public static function validateLive(array $data, SuperNativeLive $frame): void
@@ -245,6 +262,10 @@ final class SuperNativeRenderer
                 $revision = substr(hash('sha256', $revision.$renderer->search), 0, 16);
             }
         }
+        if (! $frame && ! ($data['live'] ?? false)) {
+            $revision = $renderer->gestures->samples->begin($revision);
+            $screen = $renderer->sampleScreen($screen, $renderer->gestures->samples);
+        }
         $renderer->gestures->begin($revision, $frame);
         $nodes = $screen['nodes'];
         // Only the first root row can represent system chrome. Replace its
@@ -268,6 +289,11 @@ final class SuperNativeRenderer
             $renderer->nodes($nodes);
         }
         $renderer->gestures->submenus->render();
+        if (! $frame && ($notice = $renderer->gestures->samples->notice())) {
+            Collector::open('column', ['class' => 'absolute top-3 w-full items-center px-4']);
+            Collector::leaf('text', ['class' => 'rounded-xl px-4 py-3 bg-[#181818] text-white text-center text-sm', 'text' => $notice]);
+            Collector::close();
+        }
         // System bars and images have no child slot for an inline spinner.
         if ($renderer->buttons?->loadingAt('navigation')) {
             Collector::open('column', ['class' => 'absolute top-3 w-full items-center']);
@@ -341,6 +367,7 @@ final class SuperNativeRenderer
 
     private function checkScreen(array $screen): void
     {
+        $this->hasSamples = false;
         SuperNativeMotion::checkTransition($screen['enter'] ?? null);
         SuperNativeMotion::checkTransition($screen['exit'] ?? null);
         SuperNativeMotion::checkTransition($screen['back_transition'] ?? null);
@@ -415,6 +442,7 @@ final class SuperNativeRenderer
             throw new InvalidArgumentException('Invalid preview actions.');
         }
         foreach ($actions as $action) {
+            $this->hasSamples = $this->hasSamples || isset($action['sample_to']);
             if ($menu && $action === ['divider' => true]) {
                 continue;
             }
@@ -475,6 +503,8 @@ final class SuperNativeRenderer
             throw new InvalidArgumentException('Invalid preview tree.');
         }
         foreach ($nodes as $node) {
+            $this->hasSamples = $this->hasSamples || isset($node['sample_to']) || isset($node['sample_gestures'])
+                || isset($node['sample_drag']) || isset($node['sample_row_actions']) || isset($node['sample_tap_menu']);
             $type = $node['type'] ?? '';
             $input = $node['attrs'] ?? [];
             $children = $node['children'] ?? [];

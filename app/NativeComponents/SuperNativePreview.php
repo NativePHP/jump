@@ -465,6 +465,13 @@ final class SuperNativePreview extends NativeComponent
         if ($this->commentTarget !== null || $this->liveOpen || $this->needsAuth()) {
             return;
         }
+        if (str_starts_with($destination, 'sample:')) {
+            if (! ($this->snapshot['live'] ?? false) && ! $this->frame && ! $this->updating && ! $this->readError) {
+                $this->gestures?->samples->choose($destination);
+            }
+
+            return;
+        }
         if ($this->authHost !== null && $destination === ($this->snapshot['auth']['logout'] ?? null)) {
             $this->requestLogout();
 
@@ -624,6 +631,15 @@ final class SuperNativePreview extends NativeComponent
         if ($to !== null && ! $this->updating && ! $this->readError) {
             $this->go($to, $this->gestures->transition($id));
         }
+    }
+
+    public function finishSample(string $id, bool $confirm = false): void
+    {
+        if (! $this->snapshot || ($this->snapshot['live'] ?? false) || $this->frame || $this->expires <= time()
+            || $this->updating || $this->liveOpen || $this->readError || $this->commentTarget || $this->needsAuth()) {
+            return;
+        }
+        $this->gestures?->samples->finish($id, $confirm);
     }
 
     public function previewRow(string $revision, int $id, string $event, int $index): void

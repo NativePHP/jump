@@ -70,3 +70,23 @@ it('rejects untrusted motion attributes before native rendering', function () {
         expect(fn () => SuperNativeRenderer::validate($this->motionPreview))->toThrow(InvalidArgumentException::class);
     }
 });
+
+it('resolves sample trigger axes and discrete flicks to local commands only', function () {
+    $events = new SuperNativeGestures;
+    $registry = new CallbackRegistry;
+    $this->motionPreview['screens'][0]['nodes'] = array_map(fn ($drag) => [
+        'type' => 'column', 'sample_drag' => $drag, 'children' => [['type' => 'column']],
+    ], [
+        ['axis' => 'x', 'trigger' => -72, 'to' => 'preview_hide'],
+        ['axis' => 'swipe', 'direction' => 'up', 'fingers' => 2, 'to' => 'preview_next'],
+    ]);
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->motionPreview, '/s1', gestures: $events))->toArray($registry);
+    [$trigger, $swipe] = $tree['children'];
+    [$rev, $id] = $registry->resolve($swipe['props']['on_swipe'])['args'];
+    [$rev2, $id2] = $registry->resolve($trigger['props']['on_trigger'])['args'];
+    expect($events->motionDestination($rev, $id, 'down'))->toBeNull();
+    $events->samples->choose($events->motionDestination($rev, $id, 'up'));
+    expect($events->samples->notice())->toContain('Next');
+    $events->samples->choose($events->motionDestination($rev2, $id2, ''));
+    expect($events->samples->notice())->toContain('Hide');
+});
