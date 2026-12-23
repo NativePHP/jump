@@ -38,6 +38,35 @@ it('leaves NativeUI intact if an upstream resolver change breaks the iOS font pa
     expect(File::get($this->resolver))->toBe($source);
 });
 
+it('gives the preview font to titles iOS draws itself, on stack and tab screens', function () {
+    $dir = $this->build.'/NativePHP/NativeRender/';
+    File::ensureDirectoryExists($dir);
+    $files = ['NativeRootStackRenderer.swift' => 'font_name', 'NativeRootTabsRenderer.swift' => 'nav_font_name'];
+    foreach ($files as $name => $prop) {
+        File::copy(base_path('vendor/nativephp/mobile/resources/xcode/NativePHP/NativeRender/'.$name), $dir.$name);
+    }
+    $options = ['--platform' => 'ios', '--build-path' => $this->build];
+    $this->artisan('native:jump-client:patch-shell', $options)->assertSuccessful();
+    $patched = [];
+    foreach ($files as $name => $prop) {
+        $patched[$name] = File::get($dir.$name);
+        expect(substr_count($patched[$name], '.background { JumpPreviewTitleFont(root, font: "'.$prop.'") }'))->toBe(1);
+    }
+    expect($patched['NativeRootStackRenderer.swift'])->toContain('JumpPreviewTitleFont.inline(chromeFontName')
+        ->not->toContain('size: 17).weight(.semibold) }');
+
+    $this->artisan('native:jump-client:patch-shell', $options)->assertSuccessful();
+    foreach ($patched as $name => $source) {
+        expect(File::get($dir.$name))->toBe($source);
+    }
+
+    $changed = str_replace('.navigationTitle(title)', '.newTitle(title)', File::get(base_path('vendor/nativephp/mobile/resources/xcode/NativePHP/NativeRender/NativeRootTabsRenderer.swift')));
+    File::put($dir.'NativeRootTabsRenderer.swift', $changed);
+    expect(fn () => $this->artisan('native:jump-client:patch-shell', $options)->run())
+        ->toThrow(RuntimeException::class, 'Check the preview title fonts');
+    expect(File::get($dir.'NativeRootTabsRenderer.swift'))->toBe($changed);
+});
+
 it('loads iOS preview fonts with a stubbed network and real CoreText', function () {
     $binary = $this->build.'/cache-test';
     $compile = Process::timeout(90)->run([

@@ -80,6 +80,7 @@ class PatchShellCommand extends NativePluginHookCommand
             $this->addIosPreviewDomain();
             $this->patchIosBackdrops();
             $this->patchIosFonts();
+            $this->patchIosTitleFonts();
             $this->patchIosSymbols();
 
             return $this->patchIos();
