@@ -873,6 +873,9 @@ final class SuperNativeRenderer
             if (in_array($kind, self::CONTAINERS, true)) {
                 if ($kind === 'scroll_view' && ($input['horizontal'] ?? null) === true) {
                     $attrs['horizontal'] = true;
+                    // Older previews omitted this flag. Keep their rows scrollable
+                    // with the same hidden indicator as a generated app.
+                    $attrs['shows-indicators'] = ($input['shows_indicators'] ?? null) === true;
                 } elseif ($kind === 'scroll_view' && ($input['scroll_anchor'] ?? null) === 'bottom') {
                     $attrs['scroll-anchor'] = 'bottom';
                 }
