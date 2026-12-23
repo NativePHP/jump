@@ -51,4 +51,35 @@ trait PatchesIosFonts
         }
         file_put_contents($file, $src);
     }
+
+    /** iOS draws large titles itself. Give its bar the preview's downloaded font. */
+    private function patchIosTitleFonts(): void
+    {
+        $dir = $this->buildPath().'/NativePHP/NativeRender/';
+        $mode = '            .navigationBarTitleDisplayMode(titleDisplayMode)'."\n";
+        foreach ([
+            'NativeRootStackRenderer.swift' => [
+                '.navigationTitle(title)'."\n".$mode => 'font_name',
+                '.font(chromeFontName.map { .custom($0, size: 17).weight(.semibold) } ?? .headline)' => '.font(JumpPreviewTitleFont.inline(chromeFontName, token: root.props.getString("font_name", default: "")))',
+            ],
+            'NativeRootTabsRenderer.swift' => ['.navigationTitle(title)'."\n".$mode => 'nav_font_name'],
+        ] as $name => $changes) {
+            if (! is_file($dir.$name)) {
+                continue;
+            }
+            $source = file_get_contents($dir.$name);
+            if (str_contains($source, 'JumpPreviewTitleFont(')) {
+                continue;
+            }
+            foreach ($changes as $anchor => $change) {
+                if (substr_count($source, $anchor) !== 1) {
+                    throw new RuntimeException("jump-client: {$name} changed. Check the preview title fonts.");
+                }
+                $source = str_replace($anchor, str_ends_with($change, 'font_name')
+                    ? $anchor.'            .background { JumpPreviewTitleFont(root, font: "'.$change.'") }'."\n"
+                    : $change, $source);
+            }
+            file_put_contents($dir.$name, $source);
+        }
+    }
 }
