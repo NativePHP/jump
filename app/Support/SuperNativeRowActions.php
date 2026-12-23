@@ -33,17 +33,22 @@ final class SuperNativeRowActions
 
     public static function check(array $node, Closure $destination): void
     {
-        $items = $node['row_actions'];
-        if (! is_array($items) || ! array_is_list($items) || ! $items || count($items) > 12
+        // Older Jump clients ignore tap_menu, but reject unknown row action groups.
+        $items = $node['row_actions'] ?? [];
+        $tap = $node['tap_menu'] ?? [];
+        if (! is_array($items) || ! array_is_list($items) || (! $items && array_key_exists('row_actions', $node))
+            || ! is_array($tap) || ! array_is_list($tap) || (! $tap && array_key_exists('tap_menu', $node))
+            || count($items) + count($tap) > 12
             || ! in_array($node['type'] ?? '', ['row', 'column', 'pressable', 'text', 'icon', 'image'], true)
             || isset($node['control']) || isset($node['project_media']) || isset($node['drawing'])
             || isset($node['gestures']['swipe_left']) || isset($node['gestures']['swipe_right'])) {
             throw new InvalidArgumentException('Invalid preview row.');
         }
-        $remaining = ['left' => 3, 'right' => 3, 'menu' => 6, 'popover' => 5];
-        foreach ($items as $item) {
+        $remaining = ['left' => 3, 'right' => 3, 'menu' => 6, 'popover' => 5, 'tap' => 10];
+        foreach (array_merge($items, $tap) as $index => $item) {
             $group = $item['group'] ?? null;
             if (! is_array($item) || ! is_string($group) || empty($remaining[$group])
+                || (($index >= count($items)) !== ($group === 'tap'))
                 || ! is_string($item['label'] ?? null) || trim($item['label']) === '' || mb_strlen($item['label']) > 30
                 || preg_match('/\p{Cc}/u', $item['label'])
                 || ! is_string($item['icon'] ?? null) || ! preg_match('/^[a-z0-9_]{0,48}$/D', $item['icon'])
@@ -58,6 +63,9 @@ final class SuperNativeRowActions
         }
         $menu = $remaining['menu'] < 6;
         $popover = $remaining['popover'] < 5;
+        if ($tap && ($menu || $popover || isset($node['to']) || isset($node['gestures']['long_press']) || isset($node['top_bar']))) {
+            throw new InvalidArgumentException('Conflicting preview menu.');
+        }
         if (($menu && $popover) || (($menu || $popover) && isset($node['gestures']['long_press']))) {
             throw new InvalidArgumentException('Conflicting preview long press.');
         }
@@ -120,12 +128,12 @@ final class SuperNativeRowActions
         foreach ($items as $index => $item) {
             $group = $item['group'];
             $method = "previewRow({$args}, 'choose', {$index})";
-            if ($group === 'menu') {
+            if ($group === 'menu' || $group === 'tap') {
                 $action = NavAction::make("row-{$id}-{$index}")->label($item['label'])->destructive($item['confirm'])->press($method);
                 if ($item['icon'] !== '') {
                     $action->icon($item['icon']);
                 }
-                $attrs['context-menu'][] = $action;
+                $attrs[$group === 'tap' ? 'menu' : 'context-menu'][] = $action;
             } elseif ($group === 'popover') {
                 $attrs['_longPress'] = "previewRow({$args}, 'open', -1)";
                 $buttons[] = [$item['label'], $method];
@@ -150,7 +158,7 @@ final class SuperNativeRowActions
             // Absolute popovers stretch to their anchor inside a flex column.
             Collector::open('column', ['class' => 'w-full']);
         }
-        if (! $pressable && isset($attrs['context-menu'])) {
+        if (! $pressable && (isset($attrs['context-menu']) || isset($attrs['menu']))) {
             Collector::open('pressable', $attrs);
             $content([]);
             Collector::close();

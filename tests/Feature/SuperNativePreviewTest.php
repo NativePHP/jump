@@ -1394,3 +1394,158 @@ it('spins only on the live button tapped when two buttons open the same destinat
     $preview->wait()->assertSee('Fresh detail')->assertMissingElement('activity_indicator');
     expect(liveJumpRequests('live'))->toHaveCount(2);
 })->with(['android', 'ios']);
+
+it('renders a native title menu with an actionable child instead of a parent callback', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $bar = jumpNavigationBar('Events', false);
+    $bar['top_bar']['options']['actions'] = [[
+        'label' => 'More', 'icon' => 'more_horiz', 'ios' => 'ellipsis',
+        'items' => [['label' => 'Open details', 'to' => '/s2']],
+    ]];
+    array_unshift($snapshot['screens'][0]['nodes'], $bar);
+
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('top_bar_action', fn ($node) => ($node['props']['label'] ?? null) === 'More'
+            && empty($node['on_press']) && ($node['children'][0]['type'] ?? null) === 'top_bar_action'
+            && ! empty($node['children'][0]['on_press']))
+        ->tap('sn-action-0-0')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('opens an anchored submenu for grouped toolbar actions and keeps disabled rows inert', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $bar = jumpNavigationBar('Events', false);
+    $bar['top_bar']['options'] = [
+        'actions' => [['label' => 'More', 'items' => [['label' => 'Legacy flattened', 'to' => '/s2']]]],
+        'nested_actions' => [['label' => 'More', 'icon' => 'more_horiz', 'items' => [
+            ['label' => 'See details', 'to' => '/s2'],
+            ['label' => 'Manage chat', 'items' => [
+                ['label' => 'Archive', 'disabled' => true, 'to' => '/s2'],
+                ['divider' => true],
+                ['label' => 'Remove chat', 'icon' => 'delete', 'ios' => 'trash', 'destructive' => true, 'to' => '/s2'],
+            ]],
+        ]]],
+    ];
+    array_unshift($snapshot['screens'][0]['nodes'], $bar);
+    $revision = (new SuperNativeControls($snapshot['screens'][0]))->revision;
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    $preview->assertDontSee('Legacy flattened')->assertDontSee('Remove chat')
+        ->call('previewSubmenu', $revision, 1, 'choose', 2)->assertSee('Upcoming events')
+        ->call('previewSubmenu', 'stale', 1, 'open')->assertDontSee('Remove chat')
+        ->tap('sn-action-0-1')->assertSee('Remove chat')->assertSee('Archive')
+        ->assertElement('popover', fn ($node) => ($node['props']['visible'] ?? false) && $node['props']['placement'] === 'bottom')
+        ->call('previewSubmenu', $revision, 1, 'choose', 0)->assertSee('Remove chat')
+        ->call('previewSubmenu', $revision, 1, 'choose', 1)->assertSee('Remove chat')
+        ->tap('preview-submenu-close')->assertDontSee('Remove chat')
+        ->tap('sn-action-0-1')->tap('Remove chat')->assertSee('Morning swim')->assertMissingElement('popover');
+})->with(['ios', 'android']);
+
+it('retains live-data review when choosing a nested menu action', function (string $platform) {
+    $frame = liveJumpScreen();
+    $bar = jumpNavigationBar('Events', false);
+    $bar['top_bar']['options']['nested_actions'] = [['label' => 'More', 'items' => [
+        ['label' => 'Manage', 'items' => [['label' => 'Save message', 'to' => 'action:23']]],
+    ]]];
+    array_unshift($frame['screen']['nodes'], $bar);
+    liveJumpPreview(Http::response($frame), platform: $platform)
+        ->tap('sn-action-0-0')->tap('Save message')->assertSee('Review changes');
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+})->with(['ios', 'android']);
+
+it('attaches a native tap menu to a non-link with approved destinations', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0]['tap_menu'] = [jumpRowAction('tap', 'Open chat')];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('pressable', fn ($node) => ($node['props']['has_menu'] ?? false)
+            && ! isset($node['on_press']) && ! empty($node['children'][0]['on_press']))
+        ->tap('Open chat')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('collapses legacy navigation links behind the native menu trigger', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'] = [[
+        'type' => 'column', 'navigation_menu' => true,
+        'tap_menu' => [jumpRowAction('tap', 'Open chat')],
+        'children' => $snapshot['screens'][0]['nodes'],
+    ]];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertSee('Upcoming events')->assertDontSee('View event')
+        ->tap('Open chat')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('retains all ten navigation menu destinations and two swipe actions', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0]['tap_menu'] = array_map(fn ($i) => jumpRowAction('tap', 'Destination '.$i), range(1, 10));
+    $snapshot['screens'][0]['nodes'][0]['row_actions'] = [jumpRowAction('left', 'Archive'), jumpRowAction('right', 'Pin')];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('gesture_area')
+        ->assertSee('Destination 1')->tap('Destination 10')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('keeps a native long press menu on a single message bubble', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0]['row_actions'] = [jumpRowAction('menu', 'Open chat')];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('pressable', fn ($node) => ($node['props']['has_context_menu'] ?? false) && ! isset($node['on_press']))
+        ->tap('Open chat')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('keeps a tap menu, a row swipe and an explicit confirmation on one preview row', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0]['tap_menu'] = [jumpRowAction('tap', 'Delete chat', '/s2', true)];
+    $snapshot['screens'][0]['nodes'][0]['row_actions'] = [jumpRowAction('left', 'Archive')];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('gesture_area')
+        ->tap('Delete chat')->assertSee('Confirm Delete chat')->tap('Cancel')
+        ->tap('Archive')->assertSee('Morning swim')->tap('Return to list')
+        ->tap('Delete chat')->tap('Confirm Delete chat')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('opens an inline menu when holding a single image and preserves a separate image tap', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0] = [
+        'type' => 'image', 'attrs' => ['src' => 'https://images.unsplash.com/landscape'], 'to' => '/s2',
+        'row_actions' => [jumpRowAction('popover', 'See profile')],
+    ];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->longPress('preview-row-1')->assertElement('popover', fn ($node) => $node['props']['visible'] ?? false)
+        ->tap('See profile')->assertSee('Morning swim')->tap('Return to list')
+        ->tap('preview-row-1')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
+it('rejects invalid or conflicting tap menus and never treats menu data as a handler', function (array $change) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0] = $change + [
+        'type' => 'text', 'attrs' => ['text' => 'Message'],
+        'tap_menu' => [jumpRowAction('tap', 'Details')],
+    ];
+    SuperNativeRenderer::validate($snapshot);
+})->with([
+    'missing items' => [['tap_menu' => []]],
+    'malformed payload' => [['tap_menu' => 'Menu']],
+    'invalid target' => [['tap_menu' => [jumpRowAction('tap', 'Exit', "back');leavePreview('")]]],
+    'wrong group' => [['tap_menu' => [jumpRowAction('menu', 'Exit')]]],
+    'legacy tap group' => [['row_actions' => [jumpRowAction('tap', 'Exit')]]],
+    'too many items' => [['tap_menu' => array_fill(0, 11, jumpRowAction('tap', 'Exit'))]],
+    'too many combined items' => [[
+        'tap_menu' => array_fill(0, 10, jumpRowAction('tap', 'Open')),
+        'row_actions' => array_fill(0, 3, jumpRowAction('left', 'Pin')),
+    ]],
+    'two menus' => [['row_actions' => [jumpRowAction('menu', 'More')]]],
+    'two tap targets' => [['to' => '/s2']],
+    'long press' => [['gestures' => ['long_press' => '/s2']]],
+])->throws(InvalidArgumentException::class);
+
+it('validates every destination and depth inside grouped toolbar actions', function (array $leaf) {
+    $snapshot = jumpPreviewSnapshot();
+    $bar = jumpNavigationBar('Events', false);
+    $bar['top_bar']['options']['nested_actions'] = [['label' => 'Chat', 'items' => [
+        ['label' => 'Manage', 'items' => [$leaf]],
+    ]]];
+    array_unshift($snapshot['screens'][0]['nodes'], $bar);
+    SuperNativeRenderer::validate($snapshot);
+})->with([
+    'undeclared route' => [['label' => 'Unknown', 'to' => '/s1234']],
+    'unknown live action' => [['label' => 'Delete', 'to' => 'action:1']],
+    'callback injection' => [['label' => 'Exit', 'to' => "back');leavePreview('"]],
+    'too many levels' => [['label' => 'Another level', 'items' => [['label' => 'Too deep', 'to' => 'back']]]],
+])->throws(InvalidArgumentException::class);

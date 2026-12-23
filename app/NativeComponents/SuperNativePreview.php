@@ -637,6 +637,17 @@ final class SuperNativePreview extends NativeComponent
         }
     }
 
+    public function previewSubmenu(string $revision, int $id, string $event, int $index = -1): void
+    {
+        if (! $this->snapshot || $this->expires <= time() || $this->needsAuth() || $this->updating || $this->liveOpen || $this->readError || $this->commentTarget) {
+            return;
+        }
+        $item = $this->gestures?->submenus->event($revision, $id, $event, $index);
+        if ($item !== null) {
+            $this->go($item['to'], $item['transition'] ?? null);
+        }
+    }
+
     public function previewMotion(string $revision, int $id, string $direction = ''): void
     {
         $to = $this->gestures?->motionDestination($revision, $id, $direction);

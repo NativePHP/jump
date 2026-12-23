@@ -233,3 +233,20 @@ it('keeps the preview contract aligned with the pinned mobile renderers', functi
     expect(File::get(base_path('vendor/nativephp/mobile-ui/resources/ios/NativeUITransitionFunctions.swift')))
         ->toContain('UIAccessibility.isReduceMotionEnabled');
 });
+
+it('waits for a nested menu leaf before applying its transition', function (string $platform) {
+    $data = previewTransitionsData();
+    $data['screens'][0]['nodes'][0]['top_bar']['options']['nested_actions'] = [['label' => 'More', 'items' => [
+        ['label' => 'Maps', 'items' => [
+            ['label' => 'Open map', 'to' => '/s2', 'transition' => 'fade_from_bottom'],
+            ['label' => 'More options', 'disabled' => true],
+            ['divider' => true],
+            ['label' => 'Favorite', 'to' => '/s2'],
+            ['label' => 'Archive', 'to' => '/s2'],
+        ]],
+    ]]];
+    previewTransitions($data, $platform)
+        ->tap('sn-action-0-0')->assertNativeNotCalled('NativeUI.Transition.Set')
+        ->tap('Open map')->assertNavTitle('Trail')
+        ->assertNativeCalled('NativeUI.Transition.Set', fn ($p) => $p['type'] === 'fade_from_bottom');
+})->with(['ios', 'android']);
