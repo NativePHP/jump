@@ -643,6 +643,47 @@ test('feedback errors preserve input and the user can retry after correcting it'
     expect($ids)->toHaveCount(3)->and($ids[1])->toBe($ids[2])->not->toBe($ids[0]);
 });
 
+test('the edit notice covers the last good screen without needing a shake, then clears on refresh', function (string $platform) {
+    $frames = Http::sequence()->push(jumpPreviewSnapshot())
+        ->push(['updating' => true], 202)->push(['updating' => true], 202)
+        ->push(jumpPreviewSnapshot('Evening swim'));
+    liveJumpPreview(null, frames: $frames, platform: $platform)
+        ->tap('View event')->assertDontSee('Keep browsing')
+        ->firePoll('refreshPreview')->assertSee('Morning swim')->assertDontSee('Done')
+        ->assertSee('Editing Morning swim')->assertSee('Your preview will refresh automatically.')
+        ->assertElement('pressable', fn ($node) => ($node['props']['ref'] ?? null) === 'supernative-edit-progress'
+            && str_contains($node['props']['a11y_label'] ?? '', 'Editing Morning swim'))
+        ->assertElement('activity_indicator')
+        ->firePoll('refreshPreview')->assertSee('Keep browsing')
+        ->firePoll('refreshPreview')->assertSee('Evening swim')->assertDontSee('Keep browsing')
+        ->tap('Return to list')->assertSee('Upcoming events');
+})->with(['ios', 'android']);
+
+test('hiding edit progress survives repeated polls without enabling stale live writes', function (string $platform) {
+    $frames = Http::sequence()->push(liveJumpSnapshot())
+        ->push(['updating' => true], 202)->push(['updating' => true], 202)
+        ->push('', 304)->push(['updating' => true], 202)->pushStatus(410);
+    liveJumpPreview(Http::response(liveJumpScreen()), frames: $frames, platform: $platform)
+        ->firePoll('refreshPreview')->assertSee('Editing Upcoming events')
+        ->tap('Keep browsing')->assertDontSee('Editing Upcoming events')
+        ->firePoll('refreshPreview')->assertDontSee('Keep browsing')
+        ->tap('Update event')->assertDontSee('Change event')->assertSee('Current events')
+        ->firePoll('refreshPreview')->assertDontSee('Keep browsing')
+        ->firePoll('refreshPreview')->assertSee('Editing Upcoming events')
+        ->firePoll('refreshPreview')->assertSee('Return to Jump')->assertDontSee('Keep browsing');
+    expect(liveJumpRequests())->toBeEmpty();
+})->with(['ios', 'android']);
+
+test('an interrupted edit distinguishes reconnection and clears on an unchanged screen', function () {
+    $frames = Http::sequence()->push(jumpPreviewSnapshot(), 200, ['ETag' => '"'.hash('sha256', 'stable').'"'])
+        ->push(['updating' => true], 202)->pushFailedConnection()
+        ->push(['updating' => true], 202)->push('', 304);
+    liveJumpPreview(null, frames: $frames)->firePoll('refreshPreview')->assertSee('Editing Upcoming events')
+        ->firePoll('refreshPreview')->assertSee('Reconnecting…')->assertDontSee('Editing Upcoming events')
+        ->firePoll('refreshPreview')->assertSee('Editing Upcoming events')->assertDontSee('Reconnecting…')
+        ->firePoll('refreshPreview')->assertDontSee('Keep browsing')->assertSee('Upcoming events');
+});
+
 test('an edit keeps the visible screen and history until the ready replacement arrives', function () {
     $initial = '"'.hash('sha256', 'before').'"';
     $preview = feedbackPreview(Http::response(['id' => 12]), Http::sequence()
@@ -762,7 +803,7 @@ test('revocation during an edit clears the retained preview and attachment and s
     $preview = feedbackPreview(Http::response(['id' => 27]),
         Http::sequence()->push(jumpPreviewSnapshot())->push(['updating' => true], 202)->pushStatus($status))
         ->tap('Comment')->input('comment', 'Draft')->toggle('includeScreenshot', true)
-        ->firePoll('refreshPreview')->assertSee('Morning swim')
+        ->firePoll('refreshPreview')->assertSee('Morning swim')->assertDontSee('Keep browsing')
         ->firePoll('refreshPreview')->assertSee('Return to Jump')->assertDontSee('Morning swim')
         ->assertSet('comment', '')->assertSet('includeScreenshot', false)->call('sendComment')->firePoll('refreshPreview');
     expect(feedbackRequests())->toBeEmpty()->and(liveJumpRequests('relay'))->toHaveCount(3)
@@ -776,7 +817,7 @@ test('live writes stay paused during a builder edit and are revalidated on recov
     $changed['actions'][0]['revision'] = hash('sha256', 'replacement');
     $preview = liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push($changed), null, $frames)
         ->tap('Update event')->input('live-field-0', 'Evening swim')->tap('Review changes')
-        ->firePoll('refreshPreview')->assertSee('Current events')->call('sendAction')->call('refreshLive');
+        ->firePoll('refreshPreview')->assertSee('Current events')->assertDontSee('Keep browsing')->call('sendAction')->call('refreshLive');
     expect(liveJumpRequests('live'))->toHaveCount(1)->and(liveJumpRequests())->toBeEmpty();
     $preview->firePoll('refreshPreview')->assertSee('New data')->call('sendAction')
         ->assertSee('This action is no longer available. Close and refresh before continuing.');
