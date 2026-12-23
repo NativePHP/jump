@@ -13,10 +13,13 @@ final class SuperNativeGestures
 
     public readonly SuperNativeRowActions $rows;
 
+    public readonly SuperNativeSubmenus $submenus;
+
     public function __construct()
     {
         $this->scrolling = new SuperNativeScrolling;
         $this->rows = new SuperNativeRowActions;
+        $this->submenus = new SuperNativeSubmenus;
     }
 
     private string $revision = '';
@@ -38,6 +41,7 @@ final class SuperNativeGestures
         $this->targets = [];
         $this->scrolling->begin($revision);
         $this->rows->begin($revision);
+        $this->submenus->begin($revision);
     }
 
     /** Keep pans and zoom stable across the two-second preview poll. */

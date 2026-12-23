@@ -267,6 +267,7 @@ final class SuperNativeRenderer
         } else {
             $renderer->nodes($nodes);
         }
+        $renderer->gestures->submenus->render();
         // System bars and images have no child slot for an inline spinner.
         if ($renderer->buttons?->loadingAt('navigation')) {
             Collector::open('column', ['class' => 'absolute top-3 w-full items-center']);
@@ -395,6 +396,10 @@ final class SuperNativeRenderer
         self::text($options['search-placeholder'] ?? '', 120);
         self::checkBarImage($options['logo'] ?? null);
         $this->checkActions($options['actions'] ?? $bar['actions']);
+        // Earlier clients receive the flattened, one-level actions above.
+        if (array_key_exists('nested_actions', $options)) {
+            $this->checkActions($options['nested_actions'], 2);
+        }
     }
 
     private static function checkBarImage(mixed $image): void
@@ -404,7 +409,7 @@ final class SuperNativeRenderer
         }
     }
 
-    private function checkActions(mixed $actions, bool $menu = false): void
+    private function checkActions(mixed $actions, int $levels = 1, bool $menu = false): void
     {
         if (! is_array($actions) || ! array_is_list($actions) || count($actions) > ($menu ? 12 : 8)) {
             throw new InvalidArgumentException('Invalid preview actions.');
@@ -417,10 +422,10 @@ final class SuperNativeRenderer
             SuperNativeMotion::checkTransition($action['transition'] ?? null);
             self::checkBarImage($action['image'] ?? null);
             if (isset($action['items'])) {
-                if ($menu || isset($action['to']) || empty($action['items'])) {
+                if ($levels === 0 || isset($action['to']) || empty($action['items'])) {
                     throw new InvalidArgumentException('Invalid preview menu.');
                 }
-                $this->checkActions($action['items'], true);
+                $this->checkActions($action['items'], $levels - 1, true);
             } elseif (($action['disabled'] ?? null) !== true) {
                 $this->checkDestination($action['to'] ?? null);
             }
@@ -504,7 +509,7 @@ final class SuperNativeRenderer
                 }
                 SuperNativeControls::check($node['control']);
             }
-            if (array_key_exists('row_actions', $node)) {
+            if (array_key_exists('row_actions', $node) || array_key_exists('tap_menu', $node)) {
                 SuperNativeRowActions::check($node, $this->checkDestination(...));
             }
             if (array_key_exists('motion', $node)) {
@@ -624,7 +629,7 @@ final class SuperNativeRenderer
         return implode(' ', $result);
     }
 
-    private static function icon(mixed $name): ?string
+    public static function icon(mixed $name): ?string
     {
         return is_string($name) && preg_match('/^[a-zA-Z0-9_.-]{1,80}$/D', $name) ? $name : null;
     }
@@ -772,9 +777,9 @@ final class SuperNativeRenderer
             }
             $kind = $node['type'];
             $transition = $node['transition'] ?? null;
-            if (isset($node['row_actions'])) {
-                $items = $node['row_actions'];
-                unset($node['row_actions']);
+            if (isset($node['row_actions']) || isset($node['tap_menu'])) {
+                $items = array_merge($node['row_actions'] ?? [], $node['tap_menu'] ?? []);
+                unset($node['row_actions'], $node['tap_menu']);
                 $this->gestures->rows->render($items, $kind === 'pressable', fn (array $attrs) => $this->nodes([$node], $root, $backdrop, $drag, $attrs), $transition);
 
                 continue;
@@ -992,14 +997,14 @@ final class SuperNativeRenderer
             Collector::leaf('image', ['src' => $logo, 'class' => 'w-[112] h-[24]', 'fit' => 'contain']);
             Collector::close();
         }
-        $this->actions($options['actions'] ?? $bar['actions']);
+        $this->actions($options['nested_actions'] ?? $options['actions'] ?? $bar['actions']);
         Collector::close();
     }
 
-    private function actions(array $actions, string $prefix = 'sn-action-'): void
+    private function actions(array $actions, ?string $parentId = null): void
     {
         foreach ($actions as $index => $action) {
-            $id = $prefix.$index;
+            $id = ($parentId ?? 'sn-action').'-'.$index;
             if ($action === ['divider' => true]) {
                 Collector::leaf('top_bar_action', ['id' => $id, 'divider' => true]);
 
@@ -1020,14 +1025,16 @@ final class SuperNativeRenderer
             if (isset($action['image'])) {
                 $props['image'] = $action['image'];
             }
-            if (isset($action['items'])) {
+            if (isset($action['items']) && $parentId === null) {
                 Collector::open('top_bar_action', $props);
-                $this->actions($action['items'], $id.'-');
+                $this->actions($action['items'], $id);
                 Collector::close();
             } else {
                 // Never accept a callback or external destination from a snapshot.
                 if (! isset($props['disabled'])) {
-                    $props['_press'] = $this->link($action['to'], $action['transition'] ?? null);
+                    $props['_press'] = isset($action['items'])
+                        ? $this->gestures->submenus->register($action)
+                        : $this->link($action['to'], $action['transition'] ?? null);
                 }
                 Collector::leaf('top_bar_action', $props);
             }
