@@ -258,6 +258,8 @@ it('renders enhanced title actions and filters only the active screen’s search
     $revision = (new SuperNativeControls($snapshot['screens'][0]))->revision;
     $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
     $preview->assertNavTitle('Events')->assertNavAction('sn-action-0')->assertNavAction('sn-action-1')
+        ->assertElement('top_bar_action', fn ($node) => ($node['props']['divider'] ?? false) && empty($node['on_press']))
+        ->assertElement('top_bar_action', fn ($node) => ($node['props']['label'] ?? '') === 'Remove' && $node['props']['destructive'])
         ->call('searchPreview', 'stale', 'swim')->assertSee('Saturday hike')
         ->call('searchPreview', $revision, 'Swim')->assertSee('Morning swim')->assertDontSee('Saturday hike')->assertSee('Upcoming events')
         ->call('searchPreview', $revision, '')->assertSee('Saturday hike')
@@ -1530,6 +1532,80 @@ it('keeps a native long press menu on a single message bubble', function (string
         ->tap('Open chat')->assertSee('Morning swim');
 })->with(['ios', 'android']);
 
+it('renders inline separators independently of confirmation without moving action targets', function (string $platform, string $group) {
+    $snapshot = jumpPreviewSnapshot();
+    $node = &$snapshot['screens'][0]['nodes'][0];
+    $node['row_actions'] = [jumpRowAction('left', 'Archive')];
+    $items = [
+        ['dividerBefore' => true, 'destructive' => false] + jumpRowAction($group, 'Share', '/s2', true),
+        ['dividerBefore' => true, 'destructive' => true] + jumpRowAction($group, 'Remove'),
+        jumpRowAction($group, 'Legacy', '/s2', true),
+    ];
+    if ($group === 'tap') {
+        $node['tap_menu'] = $items;
+    } else {
+        array_push($node['row_actions'], ...$items);
+    }
+
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('pressable', function ($node) use ($group) {
+            if (! ($node['props'][$group === 'tap' ? 'has_menu' : 'has_context_menu'] ?? false)) {
+                return false;
+            }
+            $menu = array_values(array_filter($node['children'], fn ($item) => $item['type'] === 'top_bar_action'));
+            expect(array_column(array_column($menu, 'props'), 'id'))->toBe(['row-1-1', 'divider', 'row-1-2', 'row-1-3'])
+                ->and($menu[1]['props']['divider'])->toBeTrue()
+                ->and($menu[1]['on_press'] ?? null)->toBeNull()
+                ->and($menu[0]['props']['destructive'] ?? false)->toBeFalse()
+                ->and($menu[2]['props']['destructive'])->toBeTrue()
+                ->and($menu[3]['props']['destructive'])->toBeTrue();
+
+            return true;
+        })
+        ->tap('Share')->assertSee('Confirm Share')->tap('Cancel')
+        ->tap('Remove')->assertSee('Morning swim')->tap('Return to list')
+        ->tap('Legacy')->tap('Confirm Legacy')->assertSee('Morning swim')->tap('Return to list')
+        ->tap('Archive')->assertSee('Morning swim');
+})->with(['ios', 'android'])->with(['tap', 'menu']);
+
+it('keeps sample menu styling when the preview takes over confirmation', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0]['sample_row_actions'] = [
+        ['destructive' => false] + jumpRowAction('menu', 'Report', 'preview_report_message', true),
+        ['dividerBefore' => true] + jumpRowAction('menu', 'Delete', 'preview_delete_message', true),
+    ];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('top_bar_action', fn ($item) => ($item['props']['label'] ?? '') === 'Report' && empty($item['props']['destructive']))
+        ->assertElement('top_bar_action', fn ($item) => ($item['props']['divider'] ?? false) && empty($item['on_press']))
+        ->assertElement('top_bar_action', fn ($item) => ($item['props']['label'] ?? '') === 'Delete' && $item['props']['destructive'])
+        ->tap('Delete')->assertSee('Confirm Delete message')->tap('Cancel')
+        ->tap('Report')->assertSee('Confirm Report message')->tap('Confirm Report message')->assertSee('Preview only · No report was sent.');
+    Http::assertSentCount(2);
+})->with(['ios', 'android']);
+
+it('restores native menu order across navigation and local sample commands', function (string $platform, string $group) {
+    $snapshot = jumpPreviewSnapshot();
+    $node = &$snapshot['screens'][0]['nodes'][0];
+    $field = $group === 'tap' ? 'tap_menu' : 'row_actions';
+    $node['row_actions'] = [jumpRowAction('left', 'Archive')];
+    $node[$field][] = ['dividerBefore' => true] + jumpRowAction($group, 'View chat');
+    $first = $group === 'tap' ? 0 : 1;
+    $node['sample_'.$field] = [
+        ['order' => $first] + jumpRowAction($group, 'Reply', 'preview_reply'),
+        ['order' => $first + 2, 'destructive' => true] + jumpRowAction($group, 'Mute', 'preview_mute'),
+    ];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('pressable', function ($node) {
+            $menu = array_filter($node['children'] ?? [], fn ($item) => $item['type'] === 'top_bar_action');
+
+            return array_column(array_column($menu, 'props'), 'id') === ['row-1-1', 'divider', 'row-1-2', 'row-1-3'];
+        })
+        ->tap('Reply')->assertSee('Preview only · Reply. Nothing was sent.')
+        ->tap('View chat')->assertSee('Morning swim')->tap('Return to list')
+        ->tap('Mute')->assertSee('Preview only · Mute. Nothing was sent.');
+    Http::assertSentCount(2);
+})->with(['ios', 'android'])->with(['tap', 'menu']);
+
 it('keeps a tap menu, a row swipe and an explicit confirmation on one preview row', function (string $platform) {
     $snapshot = jumpPreviewSnapshot();
     $snapshot['screens'][0]['nodes'][0]['tap_menu'] = [jumpRowAction('tap', 'Delete chat', '/s2', true)];
@@ -1563,6 +1639,10 @@ it('rejects invalid or conflicting tap menus and never treats menu data as a han
 })->with([
     'missing items' => [['tap_menu' => []]],
     'malformed payload' => [['tap_menu' => 'Menu']],
+    'malformed divider' => [['tap_menu' => [['dividerBefore' => 'yes'] + jumpRowAction('tap', 'Details')]]],
+    'malformed destructive' => [['tap_menu' => [['destructive' => null] + jumpRowAction('tap', 'Details')]]],
+    'invalid sample menu order' => [['sample_tap_menu' => [['order' => 2] + jumpRowAction('tap', 'Reply', 'preview_reply')]]],
+    'duplicate sample menu order' => [['sample_tap_menu' => array_fill(0, 2, ['order' => 1] + jumpRowAction('tap', 'Reply', 'preview_reply'))]],
     'invalid target' => [['tap_menu' => [jumpRowAction('tap', 'Exit', "back');leavePreview('")]]],
     'wrong group' => [['tap_menu' => [jumpRowAction('menu', 'Exit')]]],
     'legacy tap group' => [['row_actions' => [jumpRowAction('tap', 'Exit')]]],

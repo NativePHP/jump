@@ -54,6 +54,8 @@ final class SuperNativeRowActions
                 || ! is_string($item['icon'] ?? null) || ! preg_match('/^[a-z0-9_]{0,48}$/D', $item['icon'])
                 || ! is_string($item['color'] ?? null) || ! preg_match('/^#[a-f0-9]{6}$/iD', $item['color'])
                 || ! in_array($item['placement'] ?? null, ['top', 'bottom'], true)
+                || (array_key_exists('dividerBefore', $item) && ! is_bool($item['dividerBefore']))
+                || (array_key_exists('destructive', $item) && ! is_bool($item['destructive']))
                 || ! is_bool($item['confirm'] ?? null)) {
                 throw new InvalidArgumentException('Invalid preview row action.');
             }
@@ -129,11 +131,17 @@ final class SuperNativeRowActions
             $group = $item['group'];
             $method = "previewRow({$args}, 'choose', {$index})";
             if ($group === 'menu' || $group === 'tap') {
-                $action = NavAction::make("row-{$id}-{$index}")->label($item['label'])->destructive($item['confirm'])->press($method);
+                $attribute = $group === 'tap' ? 'menu' : 'context-menu';
+                // Keep visual separators out of the row index and callback registry.
+                if (($item['dividerBefore'] ?? false) && ! empty($attrs[$attribute])) {
+                    $attrs[$attribute][] = NavAction::divider();
+                }
+                $action = NavAction::make("row-{$id}-{$index}")->label($item['label'])
+                    ->destructive($item['destructive'] ?? $item['confirm'])->press($method);
                 if ($item['icon'] !== '') {
                     $action->icon($item['icon']);
                 }
-                $attrs[$group === 'tap' ? 'menu' : 'context-menu'][] = $action;
+                $attrs[$attribute][] = $action;
             } elseif ($group === 'popover') {
                 $attrs['_longPress'] = "previewRow({$args}, 'open', -1)";
                 $buttons[] = [$item['label'], $method];
