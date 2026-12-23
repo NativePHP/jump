@@ -779,6 +779,11 @@ final class SuperNativeRenderer
             $transition = $node['transition'] ?? null;
             if (isset($node['row_actions']) || isset($node['tap_menu'])) {
                 $items = array_merge($node['row_actions'] ?? [], $node['tap_menu'] ?? []);
+                // The original Menu element keeps its expanded links after
+                // the title for clients that do not understand tap_menu.
+                if (($node['navigation_menu'] ?? false) === true && isset($node['tap_menu'], $node['children'][0]) && $kind === 'column') {
+                    $node['children'] = [$node['children'][0]];
+                }
                 unset($node['row_actions'], $node['tap_menu']);
                 $this->gestures->rows->render($items, $kind === 'pressable', fn (array $attrs) => $this->nodes([$node], $root, $backdrop, $drag, $attrs), $transition);
 

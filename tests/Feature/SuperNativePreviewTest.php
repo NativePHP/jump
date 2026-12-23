@@ -1460,6 +1460,18 @@ it('attaches a native tap menu to a non-link with approved destinations', functi
         ->tap('Open chat')->assertSee('Morning swim');
 })->with(['ios', 'android']);
 
+it('collapses legacy navigation links behind the native menu trigger', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'] = [[
+        'type' => 'column', 'navigation_menu' => true,
+        'tap_menu' => [jumpRowAction('tap', 'Open chat')],
+        'children' => $snapshot['screens'][0]['nodes'],
+    ]];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertSee('Upcoming events')->assertDontSee('View event')
+        ->tap('Open chat')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
 it('retains all ten navigation menu destinations and two swipe actions', function (string $platform) {
     $snapshot = jumpPreviewSnapshot();
     $snapshot['screens'][0]['nodes'][0]['tap_menu'] = array_map(fn ($i) => jumpRowAction('tap', 'Destination '.$i), range(1, 10));
