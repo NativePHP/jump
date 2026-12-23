@@ -64,6 +64,26 @@ it('renders inside Jump without changing the theme or replacing the shell contro
     expect($next['children'][0]['on_press'])->toBe($registry->expressions()["go('back')"]);
 });
 
+it('hides horizontal scrollbars by default and respects an explicit boolean override', function () {
+    $this->preview['screens'][1]['nodes'] = [
+        ['type' => 'scroll_view', 'attrs' => ['horizontal' => true]],
+        ['type' => 'scroll_view', 'attrs' => ['horizontal' => true, 'shows_indicators' => false]],
+        ['type' => 'scroll_view', 'attrs' => ['horizontal' => true, 'shows_indicators' => true]],
+        ['type' => 'scroll_view', 'attrs' => ['horizontal' => true, 'shows_indicators' => 'false']],
+        ['type' => 'scroll_view', 'attrs' => ['scroll_anchor' => 'bottom']],
+    ];
+    SuperNativeRenderer::validate($this->preview);
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s2'))->toArray(new CallbackRegistry);
+    [$legacy, $hidden, $visible, $invalid, $vertical] = $tree['children'];
+    expect($legacy['props']['horizontal'])->toBeTrue()
+        ->and($legacy['props']['shows_indicators'])->toBeFalse()
+        ->and($hidden['props']['shows_indicators'])->toBeFalse()
+        ->and($visible['props']['shows_indicators'])->toBeTrue()
+        ->and($invalid['props']['shows_indicators'])->toBeFalse()
+        ->and($vertical['props']['scroll_anchor'])->toBe('bottom')
+        ->and($vertical['props'])->not->toHaveKey('shows_indicators');
+});
+
 it('allows only a bottom anchor on a vertical preview scroller', function () {
     $this->preview['screens'][1]['nodes'] = [
         ['type' => 'scroll_view', 'attrs' => ['scroll_anchor' => 'bottom']],
