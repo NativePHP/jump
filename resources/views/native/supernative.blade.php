@@ -25,16 +25,14 @@
         @php($progressTitle = $reconnecting ? 'Reconnecting…' : 'Editing '.($screenName ?: 'this screen'))
         <pressable ref="supernative-edit-progress" @press="dismissEditProgress"
             a11y-label="{{ $progressTitle }}. Your preview will refresh automatically. Keep browsing."
-            class="absolute top-0 bottom-0 left-0 right-0 bg-black/40">
-            <column class="w-full h-full items-center justify-center px-6">
-                <column class="w-full max-w-[316] items-center rounded-3xl bg-[#181716] border border-[#393633] shadow-lg p-6">
-                    <activity-indicator size="sm" color="#FF752F"/>
-                    <text :max-lines="2" class="w-full text-center text-xl font-semibold text-[#FCFBF8] mt-4">{{ $progressTitle }}</text>
-                    <text class="w-full text-center text-sm text-[#C6C2BD] mt-2">Your preview will refresh automatically.</text>
-                    <row class="w-full h-12 items-center justify-center mt-5 rounded-full bg-[#302E2B]">
-                        <text class="text-sm font-semibold text-[#FCFBF8]">Keep browsing</text>
-                    </row>
-                </column>
+            class="absolute top-0 bottom-0 left-0 right-0 bg-black/40 items-center justify-center px-6">
+            <column class="max-w-[316] items-center rounded-3xl bg-[#181716] border border-[#393633] shadow-lg p-6">
+                <activity-indicator size="sm" color="#FF752F"/>
+                <text :max-lines="2" class="w-full text-center text-xl font-semibold text-[#FCFBF8] mt-4">{{ $progressTitle }}</text>
+                <text class="w-full text-center text-sm text-[#C6C2BD] mt-2">Your preview will refresh automatically.</text>
+                <row class="w-full min-h-12 py-2 items-center justify-center mt-5 rounded-full bg-[#302E2B]">
+                    <text class="text-sm font-semibold text-[#FCFBF8]">Keep browsing</text>
+                </row>
             </column>
         </pressable>
     @endif

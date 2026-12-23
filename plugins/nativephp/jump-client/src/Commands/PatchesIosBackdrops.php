@@ -42,8 +42,20 @@ trait PatchesIosBackdrops
         if (! is_file($file)) {
             return;
         }
-        $source = file_get_contents($file);
+        $original = $source = file_get_contents($file);
+        $renderer = 'NativeTreeRenderer(tree: screen.tree)';
+        $preview = 'JumpPreviewLayer(tree: screen.tree)';
+        if (! str_contains($source, $preview)) {
+            if (substr_count($source, $renderer) !== 1) {
+                throw new RuntimeException('jump-client: ContentView changed. Check the preview renderer.');
+            }
+            $source = str_replace($renderer, $preview, $source);
+        }
         if (str_contains($source, '.accessibilityHidden(screen.isOutgoing)')) {
+            if ($source !== $original) {
+                file_put_contents($file, $source);
+            }
+
             return;
         }
 

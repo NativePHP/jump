@@ -661,6 +661,37 @@ test('the edit notice covers the last good screen without needing a shake, then 
         ->tap('Return to list')->assertSee('Upcoming events');
 })->with(['ios', 'android']);
 
+test('the editing card is centered in the preview shell above the scroll view', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['ios'] = ['tab_bar' => 'glass'];
+    $snapshot['screens'][0]['name'] = 'Matches';
+    $snapshot['screens'][0]['tabs'] = [
+        ['url' => '/s1', 'label' => 'Matches', 'icon' => 'home'],
+        ['url' => '/s2', 'label' => 'Events', 'icon' => 'star'],
+    ];
+    $snapshot['screens'][0]['nodes'] = [[
+        'type' => 'scroll_view', 'attrs' => ['class' => 'w-full h-full'],
+        'children' => array_fill(0, 80, ['type' => 'text', 'attrs' => ['text' => 'Message']]),
+    ]];
+    $frames = Http::sequence()->push($snapshot)->push(['updating' => true], 202);
+    $preview = liveJumpPreview(null, frames: $frames, platform: $platform)
+        ->firePoll('refreshPreview')->assertSee('Editing Matches');
+
+    $root = $preview->tree();
+    expect($root['type'])->toBe($platform === 'ios' ? 'native_root_tabs' : 'column');
+    $shell = $platform === 'ios' ? collect($root['children'])->firstWhere('type', 'column') : $root;
+    $overlay = collect($shell['children'])->sole('ref', 'supernative-edit-progress');
+    expect($overlay['layout'])->toMatchArray([
+        'position_type' => 1, 'position' => [0, 0, 0, 0],
+        'align_items' => 1, 'justify_content' => 1,
+    ]);
+    // A fill-width child sticks to its leading edge when max-width clamps it.
+    $card = $overlay['children'][0];
+    expect($card['layout'])->toMatchArray(['max_width' => 316])
+        ->not->toHaveKey('width')->not->toHaveKey('height');
+    $preview->tap('Keep browsing')->assertDontSee('Editing Matches')->assertSee('Message');
+})->with(['ios', 'android']);
+
 test('hiding edit progress survives repeated polls without enabling stale live writes', function (string $platform) {
     $frames = Http::sequence()->push(liveJumpSnapshot())
         ->push(['updating' => true], 202)->push(['updating' => true], 202)
