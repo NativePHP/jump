@@ -52,6 +52,7 @@ final class SuperNativeRowActions
                 || ! is_string($item['label'] ?? null) || trim($item['label']) === '' || mb_strlen($item['label']) > 30
                 || preg_match('/\p{Cc}/u', $item['label'])
                 || ! is_string($item['icon'] ?? null) || ! preg_match('/^[a-z0-9_]{0,48}$/D', $item['icon'])
+                || (array_key_exists('ios', $item) && ($item['icon'] === '' || SuperNativeRenderer::icon($item['ios']) === null))
                 || ! is_string($item['color'] ?? null) || ! preg_match('/^#[a-f0-9]{6}$/iD', $item['color'])
                 || ! in_array($item['placement'] ?? null, ['top', 'bottom'], true)
                 || (array_key_exists('dividerBefore', $item) && ! is_bool($item['dividerBefore']))
@@ -139,7 +140,7 @@ final class SuperNativeRowActions
                 $action = NavAction::make("row-{$id}-{$index}")->label($item['label'])
                     ->destructive($item['destructive'] ?? $item['confirm'])->press($method);
                 if ($item['icon'] !== '') {
-                    $action->icon($item['icon']);
+                    $action->icon($item['icon'], ios: $item['ios'] ?? null);
                 }
                 $attrs[$attribute][] = $action;
             } elseif ($group === 'popover') {
@@ -205,7 +206,7 @@ final class SuperNativeRowActions
                     $ink = (hexdec(substr($hex, 1, 2)) * 299 + hexdec(substr($hex, 3, 2)) * 587 + hexdec(substr($hex, 5, 2)) * 114) >= 150000 ? 'text-black' : 'text-white';
                     Collector::open('pressable', ['_press' => $method, 'class' => "w-[76px] h-full items-center justify-center gap-1 bg-[{$hex}]"]);
                     if ($item['icon'] !== '') {
-                        Collector::leaf('icon', ['name' => $item['icon'], 'size' => 20, 'class' => $ink]);
+                        Collector::leaf('icon', ['name' => $item['icon'], 'ios' => $item['ios'] ?? null, 'size' => 20, 'class' => $ink]);
                     }
                     Collector::leaf('text', ['text' => $item['label'], 'class' => 'text-xs text-center '.$ink]);
                     Collector::close();

@@ -1438,6 +1438,24 @@ it('keeps the row tap, native menu and swipe reveal buttons on the same row', fu
         ->tap('Remove')->tap('Confirm Remove')->assertSee('Morning swim');
 })->with(['ios', 'android']);
 
+it('uses paired iOS icons for menu and swipe actions while retaining older Material names', function (string $platform, string $group) {
+    $snapshot = jumpPreviewSnapshot();
+    $node = &$snapshot['screens'][0]['nodes'][0];
+    $node['row_actions'] = [
+        ['icon' => 'block', 'ios' => 'nosign'] + jumpRowAction('left', 'Close'),
+    ];
+    $field = $group === 'tap' ? 'tap_menu' : 'row_actions';
+    $node[$field][] = ['icon' => 'back_hand', 'ios' => 'hand.raised'] + jumpRowAction($group, 'Block');
+    $node[$field][] = jumpRowAction($group, 'Archive');
+
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('top_bar_action', fn ($item) => ($item['props']['label'] ?? '') === 'Block'
+            && $item['props']['icon'] === ($platform === 'ios' ? 'hand.raised' : 'back_hand'))
+        ->assertElement('top_bar_action', fn ($item) => ($item['props']['label'] ?? '') === 'Archive' && $item['props']['icon'] === 'archive')
+        ->assertElement('icon', fn ($item) => $item['props']['name'] === ($platform === 'ios' ? 'nosign' : 'block'))
+        ->tap('Block')->assertSee('Morning swim');
+})->with(['ios', 'android'])->with(['tap', 'menu']);
+
 it('shows reactions on hold and sends approved live actions through review', function (string $platform) {
     $frame = liveJumpScreen();
     $frame['screen']['nodes'][0]['row_actions'] = [jumpRowAction('popover', '👍', 'action:23')];
@@ -1602,11 +1620,12 @@ it('renders inline separators independently of confirmation without moving actio
 it('keeps sample menu styling when the preview takes over confirmation', function (string $platform) {
     $snapshot = jumpPreviewSnapshot();
     $snapshot['screens'][0]['nodes'][0]['sample_row_actions'] = [
-        ['destructive' => false] + jumpRowAction('menu', 'Report', 'preview_report_message', true),
+        ['destructive' => false, 'icon' => 'flag', 'ios' => 'flag.fill'] + jumpRowAction('menu', 'Report', 'preview_report_message', true),
         ['dividerBefore' => true] + jumpRowAction('menu', 'Delete', 'preview_delete_message', true),
     ];
     liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
-        ->assertElement('top_bar_action', fn ($item) => ($item['props']['label'] ?? '') === 'Report' && empty($item['props']['destructive']))
+        ->assertElement('top_bar_action', fn ($item) => ($item['props']['label'] ?? '') === 'Report' && empty($item['props']['destructive'])
+            && $item['props']['icon'] === ($platform === 'ios' ? 'flag.fill' : 'flag'))
         ->assertElement('top_bar_action', fn ($item) => ($item['props']['divider'] ?? false) && empty($item['on_press']))
         ->assertElement('top_bar_action', fn ($item) => ($item['props']['label'] ?? '') === 'Delete' && $item['props']['destructive'])
         ->tap('Delete')->assertSee('Confirm Delete message')->tap('Cancel')
@@ -1672,6 +1691,10 @@ it('rejects invalid or conflicting tap menus and never treats menu data as a han
     'malformed payload' => [['tap_menu' => 'Menu']],
     'malformed divider' => [['tap_menu' => [['dividerBefore' => 'yes'] + jumpRowAction('tap', 'Details')]]],
     'malformed destructive' => [['tap_menu' => [['destructive' => null] + jumpRowAction('tap', 'Details')]]],
+    'invalid iOS icon' => [['tap_menu' => [['ios' => "hand.raised');go('back"] + jumpRowAction('tap', 'Details')]]],
+    'iOS icon with no fallback' => [['row_actions' => [['ios' => 'nosign', 'icon' => ''] + jumpRowAction('left', 'Block')]]],
+    'oversize iOS icon' => [['tap_menu' => [['ios' => str_repeat('x', 81)] + jumpRowAction('tap', 'Block')]]],
+    'invalid iOS icon type' => [['sample_tap_menu' => [['ios' => ['nosign']] + jumpRowAction('tap', 'Reply', 'preview_reply')]]],
     'invalid sample menu order' => [['sample_tap_menu' => [['order' => 2] + jumpRowAction('tap', 'Reply', 'preview_reply')]]],
     'duplicate sample menu order' => [['sample_tap_menu' => array_fill(0, 2, ['order' => 1] + jumpRowAction('tap', 'Reply', 'preview_reply'))]],
     'invalid target' => [['tap_menu' => [jumpRowAction('tap', 'Exit', "back');leavePreview('")]]],
