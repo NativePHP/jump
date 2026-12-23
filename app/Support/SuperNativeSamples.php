@@ -123,14 +123,25 @@ final class SuperNativeSamples
                 if (! is_array($items) || ! array_is_list($items) || count($items) > 12) {
                     throw new InvalidArgumentException('Invalid sample menu.');
                 }
+                $previous = -1;
                 foreach ($items as $item) {
                     if (! is_bool($item['confirm'] ?? null)) {
                         throw new InvalidArgumentException('Invalid sample item.');
                     }
+                    // Snapshots separate local actions from navigation. Restore their
+                    // authored positions so separators stay with the right sections.
+                    $node[$field] ??= [];
+                    $position = array_key_exists('order', $item) ? $item['order'] : count($node[$field]);
+                    if (! is_int($position) || $position <= $previous || $position > count($node[$field])) {
+                        throw new InvalidArgumentException('Invalid sample menu order.');
+                    }
+                    $previous = $position;
                     $item['target'] = $this->register($item['target'] ?? null, $row ?? $path, $item['confirm']);
+                    // Older snapshots used confirmation to indicate destructive menu styling.
+                    $item += ['destructive' => $item['confirm']];
                     // The shared preview confirmation explains that no live data changes.
                     $item['confirm'] = false;
-                    $node[$field][] = $item;
+                    array_splice($node[$field], $position, 0, [$item]);
                 }
             }
             $gestures = $node['sample_gestures'] ?? [];
