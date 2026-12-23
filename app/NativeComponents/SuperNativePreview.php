@@ -559,7 +559,7 @@ final class SuperNativePreview extends NativeComponent
         $this->readError = null;
         $this->editResult = null;
         try {
-            $response = $this->previewRead()->post(self::BASE.'/live', ['screen' => $this->current]);
+            $response = $this->previewRead()->withHeaders(['X-Jump-Photo-Messages' => '1'])->post(self::BASE.'/live', ['screen' => $this->current]);
             if ($response->status() === 403 && $this->authHost !== null) {
                 $this->reloadAccount(true);
 

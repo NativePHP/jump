@@ -93,6 +93,29 @@
             </scroll-view>
         @endif
     </bottom-sheet>
+    @if ($data && !($data['live'] ?? false) && $liveOpen)
+        <bottom-sheet :visible="$liveOpen" title="Preview photo" @dismiss="closeLive" detents="large">
+            <scroll-view class="w-full h-full">
+                <column class="w-full gap-4 px-5 pt-4 pb-8">
+                    <text class="text-sm text-theme-on-surface-variant">This photo stays on your phone and is discarded when you close the preview.</text>
+                    @if ($writeError)
+                        <text class="text-theme-destructive">{{ $writeError }}</text>
+                    @endif
+                    @if ($photoPath)
+                        <image :native:key="$photoPath" :src="$photoPath" alt="Selected photo" fit="contain" class="w-full h-56 rounded-2xl"/>
+                    @endif
+                    @if ($photoBusy)
+                        <text class="text-theme-on-surface">Waiting for the photo picker…</text>
+                    @else
+                        @include('native.supernative-picker-buttons')
+                    @endif
+                    <pressable @press="closeLive" class="w-full py-4 items-center rounded-2xl bg-theme-primary">
+                        <text class="text-theme-on-primary font-semibold">Close photo preview</text>
+                    </pressable>
+                </column>
+            </scroll-view>
+        </bottom-sheet>
+    @endif
     @if (($data['live'] ?? false) && ! $needsAuth)
         <bottom-sheet :visible="$liveOpen" title="Live data" :permanent="$buttons->busy()" @dismiss="closeLive" detents="large">
             @if ($liveOpen)

@@ -40,8 +40,22 @@ trait HandlesSuperNativePhoto
         $this->photoPath = $this->photoPicker = $this->photoReview = null;
     }
 
+    public function previewLocalPhoto(): void
+    {
+        if (! $this->snapshot || ($this->snapshot['live'] ?? false) || ! $this->token || $this->expires <= time()
+            || $this->updating || $this->liveOpen || $this->readError || $this->commentTarget || $this->needsAuth()) {
+            return;
+        }
+        $this->resetPhoto();
+        $this->liveOpen = true;
+    }
+
     private function photoTarget(): ?string
     {
+        if ($this->liveOpen && ! $this->editing && $this->snapshot && ! ($this->snapshot['live'] ?? false)
+            && $this->token && $this->expires > time()) {
+            return hash('sha256', 'local:'.$this->token.':'.$this->current);
+        }
         if (! $this->liveOpen || $this->writeBlocked || ($this->editing['action']['method'] ?? null) !== 'PHOTO'
             || ! $this->liveSession() || ! $this->sameTarget()) {
             return null;
@@ -171,7 +185,7 @@ trait HandlesSuperNativePhoto
     public function uploadProfilePhoto(): void
     {
         $review = $this->photoReview;
-        if (! $review || ! $this->photoPath || $review['target'] !== $this->photoTarget()) {
+        if (! ($this->snapshot['live'] ?? false) || ! $review || ! $this->photoPath || $review['target'] !== $this->photoTarget()) {
             return;
         }
 
@@ -187,6 +201,7 @@ trait HandlesSuperNativePhoto
         $this->writeError = 'Couldn’t confirm the upload. Close and refresh before choosing another photo.';
         try {
             $response = $this->request($this->token)
+                ->withHeaders(['X-Jump-Photo-Messages' => '1'])
                 ->attach('photo', $bytes, 'profile.'.$review['extension'], ['Content-Type' => $review['mime']])
                 ->post(self::BASE.'/photo', [
                     'screen' => $this->editing['path'],

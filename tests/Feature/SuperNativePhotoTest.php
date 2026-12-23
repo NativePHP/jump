@@ -216,3 +216,42 @@ test('the live server cannot supply a device path or arbitrary bytes as a profil
     expect(glob($this->root.'/jump-profile-*'))->toBeEmpty();
     Http::assertSentCount(3);
 })->with(['device path', 'malformed jpeg']);
+
+test('a photo message needs a separate review and the client announces support on both requests', function () {
+    $frame = jumpProfileFrame();
+    $frame['actions'][0]['photo_message'] = true;
+    $frame['actions'][0]['label'] = 'Send photo to match';
+    $preview = visitJumpProfile(Http::response($frame))->tap('My avatar');
+    $id = jumpPhotoPicker($preview, 'library');
+    $path = jumpPhotoFile($this->jpeg, 'library');
+    $preview->emitNative(MediaSelected::class, ['id' => $id, 'success' => true, 'files' => [['path' => $path]]]);
+    $preview->assertSee('current match')->assertDontSee('change the profile photo');
+    Http::assertSentCount(3);
+    $preview->tap('Send photo')->wait()->emitNative(ShakeDetected::class)->assertSee('Saved');
+    foreach (['live', 'photo'] as $endpoint) {
+        Http::assertSent(fn (Request $request) => $request->url() === PHOTO_PREVIEW_API.'/'.$endpoint && $request->hasHeader('X-Jump-Photo-Messages', '1'));
+    }
+});
+
+test('sample photo controls open a device picker without upload and discard the review', function (string $source) {
+    Http::fake([
+        PHOTO_PREVIEW_API.'/claim' => Http::response(['token' => str_repeat('c', 64), 'expires_at' => now()->addMinutes(20)->toIso8601String()]),
+        PHOTO_PREVIEW_API.'/relay' => Http::response(['version' => 1, 'name' => 'Demo', 'home' => '/s1', 'live' => false,
+            'screens' => [['path' => '/s1', 'name' => 'Profile', 'nodes' => [['type' => 'text', 'local_photo' => true, 'attrs' => ['text' => 'Photo']]]]]]),
+    ]);
+    app()->instance('jump.pending-supernative', str_repeat('x', 64));
+    $preview = Native::visit('/supernative')->tap('Preview photo picker')->assertSee('stays on your phone');
+    $id = jumpPhotoPicker($preview, $source);
+    $path = jumpPhotoFile($this->jpeg, $source);
+    if ($source === 'camera') {
+        $preview->emitNative(PhotoTaken::class, ['id' => $id, 'path' => $path]);
+    } else {
+        $preview->emitNative(MediaSelected::class, ['id' => $id, 'success' => true, 'files' => [['path' => $path]]]);
+    }
+    $preview->assertDontSee('Upload photo')->call('uploadProfilePhoto');
+    $copy = $preview->instance()->render()->getData()['photoPath'];
+    expect(is_file($copy))->toBeTrue();
+    $preview->tap('Close photo preview');
+    expect(is_file($copy))->toBeFalse();
+    Http::assertSentCount(2);
+})->with(['camera', 'library']);
