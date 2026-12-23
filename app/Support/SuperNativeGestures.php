@@ -15,11 +15,14 @@ final class SuperNativeGestures
 
     public readonly SuperNativeSubmenus $submenus;
 
+    public readonly SuperNativeSamples $samples;
+
     public function __construct()
     {
         $this->scrolling = new SuperNativeScrolling;
         $this->rows = new SuperNativeRowActions;
         $this->submenus = new SuperNativeSubmenus;
+        $this->samples = new SuperNativeSamples;
     }
 
     private string $revision = '';

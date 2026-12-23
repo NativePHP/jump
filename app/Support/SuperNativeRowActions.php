@@ -174,8 +174,8 @@ final class SuperNativeRowActions
             }
             Collector::open('popover', ['class' => 'absolute top-0 bottom-0 left-0 right-0', 'placement' => $placement ?? 'top', 'visible' => $visible, '_dismiss' => $dismiss]);
             Collector::open('row', ['class' => 'items-center gap-1 p-2']);
-            foreach ($buttons as [$label, $method]) {
-                Collector::open('pressable', ['_press' => $method, 'class' => 'min-w-[44px] min-h-[44px] items-center justify-center p-2']);
+            foreach ($buttons as $position => [$label, $method]) {
+                Collector::open('pressable', ['ref' => "preview-row-{$id}-item-{$position}", '_press' => $method, 'class' => 'min-w-[44px] min-h-[44px] items-center justify-center p-2']);
                 Collector::leaf('text', ['text' => $label, 'class' => 'text-lg']);
                 Collector::close();
             }

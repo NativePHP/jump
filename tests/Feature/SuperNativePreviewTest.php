@@ -1549,3 +1549,79 @@ it('validates every destination and depth inside grouped toolbar actions', funct
     'callback injection' => [['label' => 'Exit', 'to' => "back');leavePreview('"]],
     'too many levels' => [['label' => 'Another level', 'items' => [['label' => 'Too deep', 'to' => 'back']]]],
 ])->throws(InvalidArgumentException::class);
+
+it('previews report and delete on just the held sample message without an API write', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'] = array_map(fn ($message) => [
+        'type' => 'row', 'sample_row' => true, 'children' => [
+            ['type' => 'text', 'attrs' => ['text' => 'Time '.$message]],
+            ['type' => 'text', 'attrs' => ['text' => $message], 'sample_row_actions' => [
+                jumpRowAction('popover', 'Report', 'preview_report_message', true),
+                jumpRowAction('popover', 'Delete', 'preview_delete_message', true),
+            ]],
+        ],
+    ], ['Hello', 'Goodbye']);
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    $preview->longPress('preview-row-2')->tap('preview-row-2-item-1')->assertSee('Confirm Delete message')
+        ->tap('Cancel')->assertSee('Goodbye')
+        ->longPress('preview-row-1')->tap('Report')->tap('Confirm Report message')
+        ->assertSee('Preview only · No report was sent.')->assertSee('Hello')
+        ->longPress('preview-row-2')->tap('preview-row-2-item-1')->tap('Confirm Delete message')
+        ->assertSee('Removed from this preview only.')->assertSee('Hello')->assertSee('Time Hello')
+        ->assertDontSee('Goodbye')->assertDontSee('Time Goodbye');
+    Http::assertSentCount(2);
+    $preview->call('refreshPreview')->assertDontSee('Goodbye')->assertSee('Hello');
+})->with(['ios', 'android']);
+
+it('keeps sample taps, header actions, tap menus and gestures local', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $bar = jumpNavigationBar('Events', false);
+    $bar['top_bar']['options']['actions'] = [['label' => 'Add', 'disabled' => true, 'sample_to' => 'preview_add_event']];
+    $snapshot['screens'][0]['nodes'] = [
+        $bar,
+        ['type' => 'column', 'sample_to' => 'preview_save', 'children' => [['type' => 'text', 'attrs' => ['text' => 'Save']]]],
+        ['type' => 'text', 'attrs' => ['text' => 'More'], 'sample_tap_menu' => [jumpRowAction('tap', 'Mute', 'preview_mute')]],
+        ['type' => 'text', 'attrs' => ['text' => 'Hold'], 'sample_gestures' => ['long_press' => 'preview_reply', 'double_tap' => 'preview_like']],
+        ['type' => 'column', 'sample_gestures' => ['swipe_left' => 'preview_pass'], 'children' => [['type' => 'column']]],
+    ];
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    $preview->tap('Save')->assertSee('Preview only · Save. Nothing was sent.')
+        ->tap('sn-action-0')->assertSee('Preview only · Add event. Nothing was sent.')
+        ->tap('Mute')->assertSee('Preview only · Mute. Nothing was sent.')
+        ->longPress('preview-gesture-1')->assertSee('Preview only · Reply. Nothing was sent.')
+        ->call('previewGesture', (new SuperNativeControls($snapshot['screens'][0]))->revision, 1, 'double_tap')
+        ->assertSee('Preview only · Like on')
+        ->call('previewGesture', (new SuperNativeControls($snapshot['screens'][0]))->revision, 1, 'double_tap')
+        ->assertSee('Preview only · Like off')
+        ->dragEnd('preview-gesture-2', -100)->assertSee('Preview only · Pass. Nothing was sent.');
+    Http::assertSentCount(2);
+})->with(['ios', 'android']);
+
+it('does not allow sample targets to navigate, run commands or write data', function (string $target) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0]['sample_row_actions'] = [jumpRowAction('menu', 'Delete', $target)];
+    SuperNativeRenderer::validate($snapshot);
+})->with(['action:3', 'ix_foo', '/s2', 'preview_', "preview_do('x')", 'preview_'.str_repeat('a', 49)])
+    ->throws(InvalidArgumentException::class);
+
+it('ignores sample actions in live frames', function () {
+    $frame = liveJumpScreen();
+    $frame['screen']['nodes'][0]['sample_row_actions'] = [jumpRowAction('menu', 'Delete', 'preview_delete')];
+    liveJumpPreview(Http::response($frame))->assertDontSee('Delete')
+        ->call('go', 'sample:0000000000000000:0')->assertDontSee('Confirm Delete');
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+});
+
+it('invalidates pending sample confirmations when the designer replaces the screen', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0]['sample_gestures'] = ['long_press' => 'preview_delete_event'];
+    $replacement = $snapshot;
+    $replacement['screens'][0]['nodes'][0]['attrs']['text'] = 'Changed event';
+    $id = 'sample:'.(new SuperNativeControls($snapshot['screens'][0]))->revision.':0';
+    liveJumpPreview(null, frames: Http::sequence()->push($snapshot)->push($replacement))
+        ->longPress('preview-gesture-1')->assertSee('Confirm Delete event')
+        ->call('refreshPreview')->assertSee('Changed event')->assertDontSee('Confirm Delete event')
+        ->call('go', $id)->call('finishSample', $id, true)
+        ->assertSee('Changed event')->assertDontSee('Confirm Delete event')->assertDontSee('Removed from this preview only.');
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
+});
