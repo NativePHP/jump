@@ -1460,6 +1460,15 @@ it('attaches a native tap menu to a non-link with approved destinations', functi
         ->tap('Open chat')->assertSee('Morning swim');
 })->with(['ios', 'android']);
 
+it('retains all ten navigation menu destinations and two swipe actions', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][0]['tap_menu'] = array_map(fn ($i) => jumpRowAction('tap', 'Destination '.$i), range(1, 10));
+    $snapshot['screens'][0]['nodes'][0]['row_actions'] = [jumpRowAction('left', 'Archive'), jumpRowAction('right', 'Pin')];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->assertElement('gesture_area')
+        ->assertSee('Destination 1')->tap('Destination 10')->assertSee('Morning swim');
+})->with(['ios', 'android']);
+
 it('keeps a native long press menu on a single message bubble', function (string $platform) {
     $snapshot = jumpPreviewSnapshot();
     $snapshot['screens'][0]['nodes'][0]['row_actions'] = [jumpRowAction('menu', 'Open chat')];
@@ -1504,7 +1513,11 @@ it('rejects invalid or conflicting tap menus and never treats menu data as a han
     'invalid target' => [['tap_menu' => [jumpRowAction('tap', 'Exit', "back');leavePreview('")]]],
     'wrong group' => [['tap_menu' => [jumpRowAction('menu', 'Exit')]]],
     'legacy tap group' => [['row_actions' => [jumpRowAction('tap', 'Exit')]]],
-    'too many items' => [['tap_menu' => array_fill(0, 7, jumpRowAction('tap', 'Exit'))]],
+    'too many items' => [['tap_menu' => array_fill(0, 11, jumpRowAction('tap', 'Exit'))]],
+    'too many combined items' => [[
+        'tap_menu' => array_fill(0, 10, jumpRowAction('tap', 'Open')),
+        'row_actions' => array_fill(0, 3, jumpRowAction('left', 'Pin')),
+    ]],
     'two menus' => [['row_actions' => [jumpRowAction('menu', 'More')]]],
     'two tap targets' => [['to' => '/s2']],
     'long press' => [['gestures' => ['long_press' => '/s2']]],

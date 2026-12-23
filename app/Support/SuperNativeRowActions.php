@@ -44,7 +44,7 @@ final class SuperNativeRowActions
             || isset($node['gestures']['swipe_left']) || isset($node['gestures']['swipe_right'])) {
             throw new InvalidArgumentException('Invalid preview row.');
         }
-        $remaining = ['left' => 3, 'right' => 3, 'menu' => 6, 'popover' => 5, 'tap' => 6];
+        $remaining = ['left' => 3, 'right' => 3, 'menu' => 6, 'popover' => 5, 'tap' => 10];
         foreach (array_merge($items, $tap) as $index => $item) {
             $group = $item['group'] ?? null;
             if (! is_array($item) || ! is_string($group) || empty($remaining[$group])
