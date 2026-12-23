@@ -1800,3 +1800,14 @@ it('invalidates pending sample confirmations when the designer replaces the scre
         ->assertSee('Changed event')->assertDontSee('Confirm Delete event')->assertDontSee('Removed from this preview only.');
     Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/action'));
 });
+
+test('Android can opt into system tabs on a new preview', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['android']['native_tabs'] = true;
+    $snapshot['screens'][0]['tabs'] = [
+        ['url' => '/s1', 'label' => 'Discover', 'icon' => 'explore'],
+        ['url' => '/s2', 'label' => 'Matches', 'icon' => 'chat_bubble'],
+    ];
+    liveJumpPreview(Http::response([], 404), frames: Http::response($snapshot), platform: 'android')
+        ->assertSee('Upcoming events')->assertElement('native_root_tabs');
+});

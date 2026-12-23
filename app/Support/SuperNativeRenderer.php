@@ -66,8 +66,11 @@ final class SuperNativeRenderer
 
     private ?string $portraitPath = null;
 
+    private bool $sample;
+
     private function __construct(array $data, ?SuperNativeLive $frame = null)
     {
+        $this->sample = ! ($data['live'] ?? false);
         $screens = $data['screens'] ?? null;
         if (($data['version'] ?? null) !== 1 || (array_key_exists('live', $data) && ! is_bool($data['live']))
             || ! is_array($screens) || ! array_is_list($screens) || count($screens) > 30) {
@@ -151,7 +154,7 @@ final class SuperNativeRenderer
         $renderer = new self($data, $frame);
         $screen = $frame?->screen ?? $renderer->screens[$path] ?? [];
         $top = isset($screen['nodes'][0]['top_bar']);
-        $chrome = $top || self::usesGlassTabs($data, $screen['tabs'] ?? []);
+        $chrome = $top || self::usesNativeTabs($data, $screen['tabs'] ?? []);
         $viewport = $screen['nodes'][$top ? 1 : 0] ?? [];
         $paint = [];
         if (in_array($viewport['type'] ?? null, ['scroll_view', 'column'], true)) {
@@ -232,11 +235,16 @@ final class SuperNativeRenderer
         return $rgb;
     }
 
-    private static function usesGlassTabs(array $data, array $tabs): bool
+    private static function usesNativeTabs(array $data, array $tabs): bool
     {
-        return count($tabs) >= 2 && ($data['ios']['tab_bar'] ?? null) === 'glass'
-            && count(array_unique(array_column($tabs, 'url'))) === count($tabs)
-            && System::platform() === 'ios';
+        $native = match (System::platform()) {
+            'ios' => ($data['ios']['tab_bar'] ?? null) === 'glass',
+            'android' => ($data['android']['native_tabs'] ?? false) === true,
+            default => false,
+        };
+
+        return $native && count($tabs) >= 2
+            && count(array_unique(array_column($tabs, 'url'))) === count($tabs);
     }
 
     /** Append to the current Blade render, preserving the shell's callback registry. */
@@ -274,7 +282,7 @@ final class SuperNativeRenderer
             $renderer->topBar($nodes[0]['top_bar'], $data, $canGoBack, $screen);
             array_shift($nodes);
         } elseif (isset($nodes[0]) && ! empty($screen['header_background'])
-            && System::platform() === 'ios' && ! self::usesGlassTabs($data, $screen['tabs'] ?? [])) {
+            && System::platform() === 'ios' && ! self::usesNativeTabs($data, $screen['tabs'] ?? [])) {
             $renderer->fitCustomHeader($nodes[0]);
         }
 
@@ -308,8 +316,8 @@ final class SuperNativeRenderer
         if (count($tabs) < 2) {
             return;
         }
-        if (self::usesGlassTabs($data, $tabs)) {
-            $renderer->glassTabs($tabs, $path);
+        if (self::usesNativeTabs($data, $tabs)) {
+            $renderer->nativeTabs($tabs, $path);
         } else {
             $renderer->solidTabs($tabs, $path);
         }
@@ -846,6 +854,13 @@ final class SuperNativeRenderer
             if ($gradient = self::gradient($class)) {
                 $attrs['gradient'] = $gradient;
             }
+            if (($node['local_photo'] ?? false) === true && $kind === 'text' && $this->sample) {
+                Collector::open('pressable', ['class' => 'rounded-xl px-4 py-3 bg-theme-surface-variant', '_press' => 'previewLocalPhoto']);
+                Collector::leaf('text', ['text' => 'Preview photo picker', 'class' => 'text-theme-on-surface font-semibold']);
+                Collector::close();
+
+                continue;
+            }
             if (isset($node['project_media'])) {
                 $node['control'] = ['kind' => 'media', 'id' => $node['project_media']['id']];
                 $this->control($node, $attrs);
@@ -1081,7 +1096,7 @@ final class SuperNativeRenderer
         return 'sn-'.substr($path, 1);
     }
 
-    private function glassTabs(array $tabs, string $path): void
+    private function nativeTabs(array $tabs, string $path): void
     {
         $mode = System::isDarkMode() ? 'dark' : 'light';
         Collector::open('bottom_nav', [
