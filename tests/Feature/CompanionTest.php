@@ -48,7 +48,7 @@ test('browser sign-in returns to My apps with a Sanctum token held only in secur
         ->assertSee('Sign in with SuperNative')->tap('Sign in with SuperNative')->assertElement('activity_indicator')->wait()->assertDontSee('Enter this code');
     Http::assertNothingSent();
     $flow = json_decode($this->store[CompanionApi::FLOW], true);
-    expect($url)->toStartWith(CompanionApi::HOST.'/sign-in?')->not->toContain($flow['verifier']);
+    expect($url)->toStartWith('https://studio.supernative.app/jump/sign-in?')->not->toContain($flow['verifier']);
     parse_str(parse_url($url, PHP_URL_QUERY), $params);
     expect($params['code_challenge'])->toBe(rtrim(strtr(base64_encode(hash('sha256', $flow['verifier'], true)), '+/', '-_'), '='));
     $code = Str::random(64);
@@ -333,7 +333,7 @@ test('sign-in uses the platform authentication session and never falls back to a
     $bridge = Native::fakeBridge()->respondTo('Browser.OpenAuth', ['success' => false]);
     $screen = Native::visit('/companion', platform: $platform)
         ->tap('Sign in with SuperNative')->assertSee('Opening sign-in')->wait()
-        ->assertNativeCalled('Browser.OpenAuth', fn ($payload) => str_starts_with($payload['url'], CompanionApi::HOST.'/sign-in?'))
+        ->assertNativeCalled('Browser.OpenAuth', fn ($payload) => str_starts_with($payload['url'], 'https://studio.supernative.app/jump/sign-in?'))
         ->assertNativeNotCalled('Browser.Open')->assertSee('Could not start sign-in.')
         ->assertMissingElement('activity_indicator');
     $bridge->respondTo('Browser.OpenAuth', ['success' => true]);

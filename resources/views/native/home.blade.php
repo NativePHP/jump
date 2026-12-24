@@ -44,7 +44,7 @@
                     </pressable>
                 </row>
                 @foreach ([
-                    ['Open your project', 'Go to app.supernative.app on your computer. In the canvas, choose Preview in Jump.'],
+                    ['Open your project', 'Go to studio.supernative.app on your computer. In the canvas, choose Preview in Jump.'],
                     ['Connect this phone', 'Show the QR code on your computer, then tap Scan QR code in Jump. Each code works once.'],
                     ['Preview and give feedback', 'Watch your edits appear here. Shake your phone to show the controls, send a comment or leave the preview.'],
                 ] as $index => [$title, $body])
