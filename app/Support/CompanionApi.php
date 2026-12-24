@@ -24,7 +24,7 @@ final class CompanionApi
             throw new RuntimeException('Unlock this phone to sign in.');
         }
 
-        return self::HOST.'/sign-in?'.http_build_query([
+        return 'https://studio.supernative.app/jump/sign-in?'.http_build_query([
             'state' => $state, 'code_challenge' => self::encode(hash('sha256', $verifier, true)),
         ]);
     }
