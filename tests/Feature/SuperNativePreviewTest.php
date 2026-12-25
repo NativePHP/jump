@@ -1811,3 +1811,21 @@ test('Android can opt into system tabs on a new preview', function () {
     liveJumpPreview(Http::response([], 404), frames: Http::response($snapshot), platform: 'android')
         ->assertSee('Upcoming events')->assertElement('native_root_tabs');
 });
+
+it('renders the destination skeleton and ignores stale reads after quick back navigation', function (string $platform) {
+    $bridge = Native::fakeBridge()->respondTo('AsyncTask.Dispatch', ['success' => true]);
+    $preview = liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push(liveJumpScreen('Old detail', 1))->push(liveJumpScreen('Fresh list')), platform: $platform);
+    AsyncTask::clearFake();
+    $preview->assertSee('Current events')->tap('View event')->wait()
+        ->assertElement('column', fn ($node) => ($node['props']['ref'] ?? '') === 'live-skeleton')
+        ->assertDontSee('Current events')->assertDontSee('Sample detail')->assertDontSee('Update event');
+    $first = $bridge->callsTo('AsyncTask.Dispatch')[0]['params']['id'];
+    $old = AsyncTaskRunner::invoke(unserialize(AsyncTaskTransport::readPayload($first)));
+    $preview->call('go', 'back')->firePoll('refreshPreview')->assertDontSee('Sample list');
+    $second = $bridge->callsTo('AsyncTask.Dispatch')[1]['params']['id'];
+    $fresh = AsyncTaskRunner::invoke(unserialize(AsyncTaskTransport::readPayload($second)));
+    $preview->emitNative(AsyncTaskFinished::class, ['id' => $second, 'result' => $fresh])
+        ->assertSee('Fresh list')->assertMissingElement('activity_indicator')
+        ->emitNative(AsyncTaskFinished::class, ['id' => $first, 'result' => $old])
+        ->assertSee('Fresh list')->assertDontSee('Old detail');
+})->with(['ios', 'android']);

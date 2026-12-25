@@ -2,6 +2,8 @@
 <column class="{{ $shell['class'] }}" ref="{{ $shell['ref'] }}">
     @if ($needsAuth && $data)
         @include('native.supernative-auth')
+    @elseif ($loadingScreen)
+        @php(\App\Support\SuperNativeRenderer::loading($data, $path, $canGoBack))
     @elseif ($readError)
         <column class="w-full flex-1 px-8 items-center justify-center gap-4">
             <text class="text-lg font-semibold text-theme-on-surface">Live data unavailable</text>

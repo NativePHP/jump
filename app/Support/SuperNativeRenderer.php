@@ -247,6 +247,24 @@ final class SuperNativeRenderer
             && count(array_unique(array_column($tabs, 'url'))) === count($tabs);
     }
 
+    /** During a live read, only show trusted navigation chrome, never sample content or actions. */
+    public static function loading(array $data, string $path, bool $back): void
+    {
+        $renderer = new self($data);
+        $screen = $renderer->screens[$path];
+        if (isset($screen['nodes'][0]['top_bar'])) {
+            Collector::leaf('top_bar', ['title' => $screen['name'], 'display-mode' => 'inline', 'back' => $back]);
+        }
+        Collector::open('column', ['native-key' => 'preview-'.substr($path, 1), 'class' => 'w-full flex-1 px-5 pt-4 gap-4', 'ref' => 'live-skeleton']);
+        foreach (['w-full h-40', 'w-2/3 h-6', 'w-full h-4', 'w-1/2 h-4'] as $size) {
+            Collector::open('column', ['class' => $renderer->classes($size.' rounded-xl bg-theme-on-surface/10')]);
+            Collector::close();
+        }
+        Collector::leaf('activity_indicator', ['size' => 'sm', 'a11y-label' => 'Loading screen']);
+        Collector::close();
+        $renderer->tabs($data, $screen, $path);
+    }
+
     /** Append to the current Blade render, preserving the shell's callback registry. */
     public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true, array $values = [], ?SuperNativeGestures $gestures = null, ?RequestButtons $buttons = null): void
     {
@@ -310,6 +328,11 @@ final class SuperNativeRenderer
         }
         Collector::close();
 
+        $renderer->tabs($data, $screen, $path);
+    }
+
+    private function tabs(array $data, array $screen, string $path): void
+    {
         // Keep the bar outside the flexible content so short screens still
         // anchor it at the bottom. NativePHP hoists system chrome from here.
         $tabs = $screen['tabs'] ?? [];
@@ -317,9 +340,9 @@ final class SuperNativeRenderer
             return;
         }
         if (self::usesNativeTabs($data, $tabs)) {
-            $renderer->nativeTabs($tabs, $path);
+            $this->nativeTabs($tabs, $path);
         } else {
-            $renderer->solidTabs($tabs, $path);
+            $this->solidTabs($tabs, $path);
         }
     }
 
