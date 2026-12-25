@@ -22,6 +22,22 @@ class JumpSkia
         );
     }
 
+    /** Stationery for the trusted account card. No project assets or instructions. */
+    public static function accountSeal(bool $darkInk): Scene
+    {
+        $ink = $darkInk ? '#111111' : '#FFFFFF';
+        $scene = Scene::make(88, 88);
+        for ($i = 0; $i < 12; $i++) {
+            $angle = deg2rad(30 * $i);
+            $scene->add(Node::circle(
+                44 + 18 * cos($angle), 44 + 18 * sin($angle), 23,
+                Paint::stroke($ink, 1.2)->opacity(0.55),
+            ));
+        }
+
+        return $scene->add(Node::circle(44, 44, 3, Paint::fill($ink)));
+    }
+
     public static function hero(): Scene
     {
         // The photographed rim is centred at (49.5%, 37.1%) of the square image.
