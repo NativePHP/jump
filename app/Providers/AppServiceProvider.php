@@ -12,9 +12,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        // App-wide store for the discovered-servers pill (read by the layout on
-        // every tab, written by whichever tab is active). A singleton so it
-        // persists across native events in the long-lived runtime.
+        // Keep the LAN registry across native events in this runtime.
         $this->app->singleton(DiscoveredServers::class);
     }
 

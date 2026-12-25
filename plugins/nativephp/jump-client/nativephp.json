@@ -2,10 +2,22 @@
     "namespace": "JumpClient",
     "bridge_functions": [
         {
+            "name": "JumpClient.Dictate",
+            "android": "com.nativephp.jumpclient.JumpClientFunctions.Dictate",
+            "ios": "JumpClientFunctions.Dictate",
+            "description": "User-initiated speech input for the local SuperNative project editor"
+        },
+        {
             "name": "JumpClient.Connect",
             "android": "com.nativephp.jumpclient.JumpClientFunctions.Connect",
             "ios": "JumpClientFunctions.Connect",
             "description": "Connect to a native:jump dev server by host + port and render its app in place"
+        },
+        {
+            "name": "JumpClient.CapturePreview",
+            "android": "com.nativephp.jumpclient.JumpClientFunctions.CapturePreview",
+            "ios": "JumpClientFunctions.CapturePreview",
+            "description": "Capture the local SuperNative preview after a user presses its feedback button"
         }
     ],
     "android": {
@@ -25,9 +37,13 @@
     },
     "ios": {
         "min_version": "18.2",
+        "info_plist": {
+            "NSSpeechRecognitionUsageDescription": "Dictate an app idea or feedback to Jump.",
+            "NSMicrophoneUsageDescription": "Listen while you dictate an app idea or feedback."
+        },
         "init_function": "jumpClientPluginInit"
     },
     "hooks": {
-        "pre_compile": "native:jump-client:patch-shell"
+        "post_compile": "native:jump-client:patch-shell"
     }
 }

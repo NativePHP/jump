@@ -1,107 +1,71 @@
 <p align="center">
-  <a href="https://nativephp.com" target="_blank">
-    <img src="https://nativephp.com/logo.svg" width="320" alt="NativePHP Logo">
+  <a href="https://app.supernative.app/">
+    <img src="public/icon.png" width="92" alt="Jump">
   </a>
 </p>
 
-<h1 align="center">Jump</h1>
+<h1 align="center">Jump by SuperNative</h1>
 
-<p align="center">
-  <strong>An instant Laravel runtime for your phone.</strong><br>
-  Scan a QR code and run a real Laravel + NativePHP project on your device — no rebuild, no app store.
-</p>
+<p align="center">Preview your app on iPhone or Android as you build it.</p>
 
-<p align="center">
-  <a href="https://nativephp.com/docs/mobile"><img src="https://img.shields.io/badge/NativePHP-Mobile-4F46E5?style=flat-square" alt="NativePHP Mobile"></a>
-  <img src="https://img.shields.io/badge/Laravel-13.x-FF2D20?style=flat-square&logo=laravel" alt="Laravel 13">
-  <img src="https://img.shields.io/badge/PHP-8.4-777BB4?style=flat-square&logo=php" alt="PHP 8.4">
-  <img src="https://img.shields.io/badge/iOS%20%7C%20Android-native-000000?style=flat-square" alt="iOS & Android">
-</p>
+## Preview a SuperNative project
 
----
+1. Open your project in [SuperNative](https://app.supernative.app/) and select **Preview in Jump** in the canvas.
+2. Show the QR code. In Jump, tap **Scan QR code** and point your phone at the code. Each code works once.
+3. Try the app on your phone. Shake to bring up the preview controls. Choose **Comment** to request a change and optionally include a screenshot, or **Done** to return home.
 
-## What is Jump?
+When you use live data, the preview can read and write to your project's API. Use a test account when you want to keep test data separate.
 
-**Jump** is the NativePHP mobile dev client — a native iOS & Android app that turns your phone into a live Laravel runtime. Start the Jump CLI in any Laravel project, scan the QR code, and your app streams to the device and runs there natively. Save a file and it hot-reloads. Reach for the camera, push notifications, biometrics, or geolocation and they execute right on the phone through NativePHP's Laravel APIs.
+### Test choices, fields and drawings
 
-This repository *is* the Jump app itself — a Laravel application rendered entirely with NativePHP's [`native-ui`](https://nativephp.com/docs/mobile) engine, so the whole UI (native tab bars, nav bars, bottom sheets, SF Symbols / Material icons) is described in Blade and drawn with real SwiftUI and Jetpack Compose. No web view.
+Select a timer option, change a switch or type in a field. Sample edits are local to this preview. You can visit another screen and return to see your selection. Editing the design or ending the session can reset it. With live data, check any prefilled fields and review the action before confirming a write.
 
-## How it works
+A selected duration is a choice. Playing audio or starting a countdown requires app logic. Jump renders supported static SVG artwork through its bundled Skia plugin. Check photo overlays in both appearances on your phone. If you see only labels or empty artwork, use a current Jump build and scan a fresh code.
 
-```
-┌────────────────┐        ┌────────────────┐        ┌────────────────┐
-│  Your Laravel  │  mDNS  │   Jump app     │   WS   │  native-ui     │
-│  project       │◄──────►│  (this repo)   │◄──────►│  render tree   │
-│  php artisan   │   QR   │  on your phone │ stream │  SwiftUI /     │
-│  native:jump   │  scan  │                │        │  Compose       │
-└────────────────┘        └────────────────┘        └────────────────┘
-```
+## Connect a local project
 
-1. **Start the Jump CLI** — in a Laravel app, `composer require nativephp/mobile`, then `php artisan native:jump` to prepare it for the mobile runtime.
-2. **Scan the QR code** — a QR appears in your terminal. Tap **Connect** in Jump and point your camera at it.
-3. **Instant connection** — your phone connects over the local network (advertised via `_jump._tcp` mDNS) and runs the project in the Jump runtime.
-4. **Explore native APIs** — camera, push notifications, biometrics, geolocation and more, straight from NativePHP's Laravel facades.
-5. **Live reload** — save a file and the runtime reloads automatically. Shake to exit and return to Jump when you're done.
-
-Servers advertising on your LAN show up automatically as a **"N servers nearby"** pill floating above the tab bar — tap to connect without scanning.
-
-## Inside the app
-
-Jump is built from NativePHP `native-ui` components (`app/NativeComponents`) rendered by native Blade views (`resources/views/native`):
-
-| Tab | Component | What it does |
-|-----|-----------|--------------|
-| **Connect** | `Home` | Hero launcher — scan a QR, browse LAN dev servers, jump to the Playground, docs & partners |
-| **Docs** | `Docs` | Browsable NativePHP mobile documentation with deep-linkable pages |
-| **Videos** | `Videos` | Tutorials for building Laravel on mobile |
-| **Search** | *(tab bar)* | Native docs search available from every tab |
-| **Settings** | `Settings` | App preferences (notifications, etc.) |
-
-Notable pieces:
-
-- **`JumpTabsLayout`** — native bottom tab bar + top nav lockup (the `bolt.fill` + *Jump* wordmark), plus the app-wide discovery pill via `FloatingOverlay`.
-- **LAN discovery** — `InteractsWithDiscovery` + `DiscoveredServers` browse `_jump._tcp` and surface nearby dev servers in a native bottom sheet.
-- **"How Jump Works"** — the onboarding shown as a dismissable native `<bottom-sheet>` on the Connect screen.
-- **Theme** — the *Deep Horizon* palette with an indigo (`#4F46E5`) brand tint, with full light/dark support via `theme-*` classes.
-
-## Native capabilities
-
-Jump ships with the NativePHP mobile API surface it demonstrates and uses:
-
-`biometrics` · `browser` · `camera` · `clipboard` · `discovery` · `geolocation` · `local-notifications` · `media-player` · `microphone` · `network` · `scanner` · `secure-storage` · `share` · `vibe`
-
-## Requirements
-
-- **PHP** 8.4+
-- **Laravel** 13.x
-- [`nativephp/mobile`](https://nativephp.com/docs/mobile) + [`nativephp/native-ui`](https://nativephp.com)
-- Xcode for local iOS builds, or Android Studio for local Android builds
-
-## Getting started
+Jump still supports the [NativePHP Mobile](https://nativephp.com/docs/mobile) CLI. Connect the phone and computer to the same network, then run this in the Laravel project you want to preview.
 
 ```bash
-# Install dependencies
+php artisan native:jump
+```
+
+- Tap **Scan QR code** and scan the terminal code, or tap **Nearby servers** and choose the project advertised on your network.
+- Allow local network access if prompted. If discovery is blocked, you can still scan the QR code when the phone can reach your computer.
+- Swipe right with three fingers to leave a local session and return to Jump.
+
+## How Jump works
+
+Jump uses NativePHP v4, SwiftUI and Jetpack Compose. The launcher renders its bundled eclipse, type and fireflies with the Skia plugin. The native animation clock respects reduced motion. The launcher works offline without fetching tutorials or documentation.
+
+| Path | Behavior |
+| --- | --- |
+| `/` | `Home` provides the QR scanner, local discovery and connection instructions. |
+| `/supernative` | `SuperNativePreview` claims a single-use ticket, renders the project and handles feedback. |
+| Local CLI | `InteractsWithDiscovery` listens for `_jump._tcp` servers and passes the selected host and port to `JumpClient`. The same handler supports CLI and older JSON QR codes. |
+| Legacy links | `/docs`, nested `/docs/mobile/…` links, `/videos`, `/builds`, `/settings` and `/playground` open in a plain stack with a shortcut home. |
+
+The launcher's tab bar is gone. A preview keeps its own navigation. Native components live in `app/NativeComponents` and their views in `resources/views/native`. See [NativeServiceProvider](app/Providers/NativeServiceProvider.php) for the compiled plugin list.
+
+## Build Jump locally
+
+Use PHP 8.4+, Composer and either Xcode for iOS or the Android SDK for Android. Install the app's dependencies from this repository. For a fresh checkout, create your local environment and generate an app key.
+
+```bash
 composer install
-
-# Configure environment
-cp .env.example .env
+cp -n .env.example .env
 php artisan key:generate
-
-# Run the native app on a simulator / device
 php artisan native:run
 ```
 
-> A `./native` wrapper is included, so the common commands shorten to
-> `./native run`, `./native jump`, and `./native install`.
+Generated native projects and build logs live under the ignored `nativephp/` directory. The `./native` wrapper also supports `./native run`, `./native jump` and `./native install`.
 
-> The generated native projects (`nativephp/ios`, `nativephp/android`) and build logs live under `nativephp/` and are git-ignored — they're produced by the NativePHP build, not checked in.
+Run the launcher, compatibility and preview tests with the following command.
 
-## Learn more
-
-- 📚 [NativePHP Mobile Docs](https://nativephp.com/docs/mobile)
-- 🌐 [nativephp.com](https://nativephp.com)
-- 🧩 [Laravel](https://laravel.com)
+```bash
+php vendor/bin/pest tests/Feature/JumpHomeTest.php tests/Feature/DocsDeepLinkTest.php tests/Feature/SuperNativePreviewTest.php
+```
 
 ## License
 
-Open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Jump is licensed under the [MIT license](https://opensource.org/licenses/MIT). The bundled Instrument Serif font uses the [SIL Open Font License](resources/fonts/InstrumentSerif-LICENSE.txt).

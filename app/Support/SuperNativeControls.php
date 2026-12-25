@@ -1,0 +1,232 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Support;
+
+use InvalidArgumentException;
+
+/**
+ * Session-local state for a single preview screen. Never execute an expression
+ * from a project. Callbacks carry only a local revision and a numeric node id.
+ */
+final class SuperNativeControls
+{
+    public readonly string $revision;
+
+    private array $items = [];
+
+    private array $media = [];
+
+    private array $examples = [];
+
+    private array $picks = [];
+
+    private array $values = [];
+
+    private array $secure = [];
+
+    public function __construct(array $screen, array $values = [])
+    {
+        $this->revision = substr(hash('sha256', serialize([$screen['path'], $screen['nodes']])), 0, 16);
+        $this->collect($screen['nodes']);
+        $this->values = $values[$this->revision] ?? [];
+    }
+
+    private static function valid(bool $ok): void
+    {
+        if (! $ok) {
+            throw new InvalidArgumentException('Invalid preview control.');
+        }
+    }
+
+    private static function number(mixed $v): bool
+    {
+        return (is_float($v) || is_int($v)) && is_finite($v) && abs($v) <= 1e9;
+    }
+
+    private static function scalar(mixed $v): bool
+    {
+        return is_bool($v) || self::number($v) || (is_string($v) && mb_strlen($v) <= 2000);
+    }
+
+    public static function check(mixed $c): void
+    {
+        self::valid(is_array($c) && count($c) <= 16 && is_int($c['id'] ?? null) && $c['id'] > 0 && $c['id'] <= 10000
+            && is_string($c['group'] ?? null) && preg_match('/^[a-f0-9]{16}$/D', $c['group']) === 1
+            && in_array($c['kind'] ?? null, ['choice', 'radio', 'toggle', 'checkbox', 'input', 'slider', 'select', 'read', 'change'], true));
+        foreach (['filled', 'selected', 'secure', 'multiline'] as $key) {
+            self::valid(! isset($c[$key]) || is_bool($c[$key]));
+        }
+        foreach (['initial', 'operand'] as $key) {
+            self::valid(! isset($c[$key]) || self::scalar($c[$key]));
+        }
+        foreach (['min', 'max', 'step'] as $key) {
+            self::valid(! isset($c[$key]) || self::number($c[$key]));
+        }
+        if ($c['kind'] === 'slider') {
+            self::valid(isset($c['min'],$c['max']) && $c['min'] < $c['max'] && ($c['step'] ?? 0) >= 0 && self::number($c['initial'] ?? null));
+        }
+        if ($c['kind'] === 'input') {
+            self::valid(is_int($c['limit'] ?? null) && $c['limit'] > 0 && $c['limit'] <= 2000);
+        }
+        if ($c['kind'] === 'select') {
+            self::valid(is_array($c['options'] ?? null) && array_is_list($c['options']) && count($c['options']) > 0 && count($c['options']) <= 60);
+            foreach ($c['options'] as $option) {
+                self::valid(is_string($option) && mb_strlen($option) <= 120);
+            }
+            self::valid(in_array($c['initial'] ?? null, $c['options'], true));
+        }
+        if ($c['kind'] === 'change') {
+            self::valid(in_array($c['op'] ?? null, ['set', 'adjust', 'reset', 'toggle'], true));
+        }
+        if ($c['kind'] === 'read') {
+            self::valid(is_string($c['calc'] ?? '') && mb_strlen($c['calc'] ?? '') <= 64);
+        }
+    }
+
+    private function collect(array $nodes): void
+    {
+        foreach ($nodes as $node) {
+            if ($m = $node['project_media'] ?? null) {
+                $this->media[$m['id']] = $m['operation'];
+            }
+            if ($c = $node['control'] ?? null) {
+                $this->items[$c['id']] = $c;
+                if ($c['secure'] ?? false) {
+                    $this->secure[$c['group']] = true;
+                }
+                if (in_array($c['kind'], ['choice', 'radio'], true)) {
+                    $this->examples[$c['group']][(int) ($c['selected'] ?? false)] ??= $node;
+                    if ($c['selected'] ?? false) {
+                        $this->picks[$c['group']] = $c['id'];
+                    }
+                }
+            }
+            $this->collect($node['children'] ?? []);
+        }
+    }
+
+    public function media(string $revision, int $id): ?string
+    {
+        return $revision === $this->revision ? ($this->media[$id] ?? null) : null;
+    }
+
+    public function update(string $revision, int $id, mixed $value, bool $tap): ?array
+    {
+        $c = $this->items[$id] ?? null;
+        if (! $c || $this->revision !== $revision || $tap !== in_array($c['kind'], ['choice', 'radio', 'change'], true)) {
+            return null;
+        }
+        $g = $c['group'];
+        $current = $this->values[$g] ?? $c['initial'] ?? null;
+        $next = match ($c['kind']) {
+            'choice', 'radio' => $id,
+            'change' => match ($c['op']) {
+                'set' => $c['operand'] ?? null,
+                'toggle' => is_bool($current) ? ! $current : null,
+                'reset' => $c['initial'] ?? null,
+                'adjust' => self::number($current) && self::number($c['operand'] ?? null) ? $current + $c['operand'] : null,
+            },
+            'slider' => is_numeric($value) ? (float) $value : null,
+            'toggle','checkbox' => is_bool($value) ? $value : null,
+            'input' => is_string($value) ? mb_substr($value, 0, $c['limit']) : null,
+            'select' => in_array($value, $c['options'], true) ? $value : null,
+            default => null,
+        };
+        if (($c['type'] ?? '') === 'number' && is_numeric($next)) {
+            $next = (float) $next;
+        }
+        if ((is_float($next) || is_int($next)) && ! in_array($c['kind'], ['choice', 'radio'], true)) {
+            $next = round(min($c['max'] ?? 1e9, max($c['min'] ?? -1e9, $next)), 6);
+        }
+        if (! self::scalar($next) || (($c['type'] ?? '') === 'number' && ! self::number($next))) {
+            return null;
+        }
+        $this->values[$g] = $next;
+
+        return $this->values;
+    }
+
+    public function value(array $c): mixed
+    {
+        return $this->values[$c['group']] ?? $c['initial'] ?? null;
+    }
+
+    public function label(array $c): string
+    {
+        $v = $this->value($c);
+        $calc = $c['calc'] ?? '';
+        if ($calc === 'length') {
+            return (string) mb_strlen((string) $v);
+        }
+        if (self::number($v) && str_starts_with($calc, 'multiply:') && is_numeric(substr($calc, 9))) {
+            return (string) round($v * (float) substr($calc, 9), 6);
+        }
+
+        return is_bool($v) ? ($v ? 'Yes' : 'No') : (string) $v;
+    }
+
+    public function picked(array $c): bool
+    {
+        return ($this->values[$c['group']] ?? $this->picks[$c['group']] ?? null) === $c['id'];
+    }
+
+    /** Move just the paint between siblings, keeping each option's text, icon and size. */
+    public function choice(array $node): array
+    {
+        $c = $node['control'];
+        $on = $this->picked($c);
+        $pair = $this->examples[$c['group']];
+        if ($on !== ($c['selected'] ?? false) && isset($pair[(int) $on])) {
+            $node = self::paint($node, $pair[(int) $on]);
+        }
+        if ($on && (! isset($pair[1],$pair[0]) || self::colors($pair[1]) === self::colors($pair[0]))) {
+            $node['attrs']['class'] = trim(($node['attrs']['class'] ?? '').' border-2 border-theme-primary bg-theme-primary/10');
+        }
+
+        return $node;
+    }
+
+    private const COLOR = '~^(?:(?:ios|android|dark):)*(?:bg-|border-(?![0-9]+$)|text-(?:theme-|\[?#|[a-z]+-[0-9]+|white|black))~';
+
+    private static function colors(array $node): array
+    {
+        return array_values(preg_grep(self::COLOR, explode(' ', $node['attrs']['class'] ?? '')));
+    }
+
+    private static function paint(array $node, array $example): array
+    {
+        if ($node['type'] === $example['type']) {
+            $classes = preg_grep(self::COLOR, explode(' ', $node['attrs']['class'] ?? ''), PREG_GREP_INVERT);
+            $node['attrs']['class'] = trim(implode(' ', [...$classes, ...self::colors($example)]));
+            foreach ($node['children'] ?? [] as $i => $child) {
+                if (isset($example['children'][$i])) {
+                    $node['children'][$i] = self::paint($child, $example['children'][$i]);
+                }
+            }
+        }
+
+        return $node;
+    }
+
+    /** Only a matching non-sensitive field can prefill the existing live review sheet. */
+    public function draft(array $fields): array
+    {
+        $draft = [];
+        foreach ($fields as $i => $field) {
+            $group = substr(hash('sha256', 'form.'.$field['name']), 0, 16);
+            if (isset($this->secure[$group])) {
+                continue;
+            }
+            $value = $this->values[$group] ?? null;
+            if (is_string($value) && ($field['type'] !== 'select' || in_array($value, $field['options'], true))) {
+                $draft[$i] = $value;
+            } elseif (is_bool($value) && $field['type'] === 'toggle') {
+                $draft[$i] = $value ? '1' : '0';
+            }
+        }
+
+        return $draft;
+    }
+}

@@ -2,15 +2,14 @@
 
 namespace App\NativeComponents\Layouts;
 
+use App\Icons\Android;
+use App\Icons\Ios;
+use Native\Mobile\Edge\Layouts\Builders\NavAction;
 use Native\Mobile\Edge\Layouts\Builders\NavBar;
 use Native\Mobile\Edge\Layouts\NativeLayout;
 use Native\Mobile\Edge\NativeComponent;
 
-/**
- * A plain native stack layout — a top bar with the screen's title and a native
- * back chevron. Used for pushed detail screens (e.g. Settings) reached from the
- * tabbed shell.
- */
+/** A cold deep link has no previous screen, so also offer a direct route to Jump. */
 class AppStackLayout extends NativeLayout
 {
     public function usesNativeChrome(): bool
@@ -22,6 +21,12 @@ class AppStackLayout extends NativeLayout
     {
         return NavBar::make()
             ->back()
-            ->title($screen->navTitle());
+            ->title($screen->navTitle())
+            ->action(
+                NavAction::make('jump-home')
+                    ->icon(ios: Ios::House, android: Android::Home)
+                    ->url('/')
+                    ->a11yLabel('Jump home')
+            );
     }
 }

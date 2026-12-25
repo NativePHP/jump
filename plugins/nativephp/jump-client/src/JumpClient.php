@@ -12,6 +12,40 @@ namespace NativePHP\JumpClient;
 class JumpClient
 {
     /**
+     * JPEG of the visible preview on this phone. Capture is optional, including
+     * on shells without the iOS bridge. The caller controls any upload.
+     */
+    public function capturePreview(): ?string
+    {
+        try {
+            if (! function_exists('nativephp_can') || ! nativephp_can('JumpClient.CapturePreview')) {
+                return null;
+            }
+
+            $json = nativephp_call('JumpClient.CapturePreview', '{}');
+            $encoded = is_string($json) ? (json_decode($json, true, 4)['jpeg'] ?? null) : null;
+            if (! is_string($encoded) || strlen($encoded) > 4 * intdiv(1048576 + 2, 3)) {
+                return null;
+            }
+
+            $bytes = base64_decode($encoded, true);
+            if ($bytes === false || strlen($bytes) > 1048576
+                || ! str_starts_with($bytes, "\xff\xd8\xff") || ! str_ends_with($bytes, "\xff\xd9")) {
+                return null;
+            }
+
+            $size = @getimagesizefromstring($bytes);
+            if (! $size || $size[2] !== IMAGETYPE_JPEG || min($size[0], $size[1]) < 1 || max($size[0], $size[1]) > 1600) {
+                return null;
+            }
+
+            return $bytes;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * Connect to a dev server.
      *
      * Hands the host/port to the native relay, which fetches `/jump/info`,
