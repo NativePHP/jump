@@ -1817,3 +1817,13 @@ it('renders the destination skeleton and ignores stale reads after quick back na
         ->emitNative(AsyncTaskFinished::class, ['id' => $first, 'result' => $old])
         ->assertSee('Fresh list')->assertDontSee('Old detail');
 })->with(['ios', 'android']);
+
+it('highlights only declared parent tabs on nested preview screens', function () {
+    $tabs = [['url' => '/s1'], ['url' => '/s2'], ['url' => '/s3']];
+    foreach (['/s4' => '/s3', '/s5' => '/s2'] as $child => $parent) {
+        $screen = ['tabs' => $tabs, 'active_tab' => $parent];
+        expect(SuperNativeRenderer::activeTab($screen, $child))->toBe($parent)
+            ->and(SuperNativeRenderer::activeTab($screen, '/s1'))->toBe('/s1');
+    }
+    expect(SuperNativeRenderer::activeTab(['tabs' => $tabs, 'active_tab' => '/s9'], '/s4'))->toBe('/s4');
+});
