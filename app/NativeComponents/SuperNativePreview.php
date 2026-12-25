@@ -454,7 +454,11 @@ final class SuperNativePreview extends NativeComponent
     public function tabBarOptions(): ?TabBarOptions
     {
         // All glass tabs share the Jump route, so the preview path owns selection.
-        return TabBarOptions::make()->highlight(SuperNativeRenderer::tabId($this->current))->hidden(false);
+        $screens = array_column($this->snapshot['screens'] ?? [], null, 'path');
+        $screen = $this->frame?->screen ?? $screens[$this->current] ?? [];
+        $active = SuperNativeRenderer::activeTab($screen, $this->current);
+
+        return TabBarOptions::make()->highlight(SuperNativeRenderer::tabId($active))->hidden(false);
     }
 
     public function onBackPressed(): void

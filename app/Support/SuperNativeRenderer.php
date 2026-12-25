@@ -322,6 +322,7 @@ final class SuperNativeRenderer
         if (count($tabs) < 2) {
             return;
         }
+        $path = self::activeTab($screen, $path);
         if (self::usesNativeTabs($data, $tabs)) {
             $this->nativeTabs($tabs, $path);
         } else {
@@ -1078,6 +1079,14 @@ final class SuperNativeRenderer
                 Collector::leaf('top_bar_action', $props);
             }
         }
+    }
+
+    public static function activeTab(array $screen, string $path): string
+    {
+        $urls = array_column($screen['tabs'] ?? [], 'url');
+        $parent = $screen['active_tab'] ?? null;
+
+        return ! in_array($path, $urls, true) && is_string($parent) && in_array($parent, $urls, true) ? $parent : $path;
     }
 
     public static function tabId(string $path): string
