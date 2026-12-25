@@ -1908,3 +1908,24 @@ test('peer changes wait while typing inline before the review opens and resume a
         ->tap('Send')->wait()->firePoll('refreshPreview')->assertSee('Another update');
     expect(liveJumpRequests('live'))->toHaveCount(3)->and(liveJumpRequests())->toHaveCount(1);
 });
+
+it('submits only trusted playground quick actions with inline values once', function (bool $playground, bool $direct, bool $composer) {
+    $frame = liveJumpScreen();
+    $frame['actions'][0]['method'] = 'POST';
+    $frame['actions'][0]['direct'] = $direct;
+    $frame['actions'][0]['fields'] = $composer ? [$frame['actions'][0]['fields'][0]] : [];
+    $frame['screen']['nodes'][] = ['type' => 'text', 'attrs' => ['text' => 'Message'],
+        'control' => ['id' => 8, 'kind' => 'input', 'limit' => 80, 'group' => substr(hash('sha256', 'form.title'), 0, 16)]];
+    $preview = liveJumpPreview(Http::response($frame), frames: Http::response([...liveJumpSnapshot(), 'playground' => $playground]));
+    if ($composer) {
+        $preview->input('preview-8', 'See you soon');
+    }
+    $preview->tap('Update event');
+    $writes = liveJumpRequests();
+    if ($playground && $direct) {
+        expect($writes)->toHaveCount(1)->and((array) $writes[0]['values'])->toBe($composer ? ['title' => 'See you soon'] : []);
+        $preview->assertDontSee('Review changes')->assertDontSee('This will change real data in the app.');
+    } else {
+        expect($writes)->toBeEmpty();
+    }
+})->with([[true, true, true], [true, true, false], [false, true, true], [true, false, false]]);
