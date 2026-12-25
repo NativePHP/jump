@@ -1057,7 +1057,11 @@ final class SuperNativePreview extends NativeComponent
                 if (($this->snapshot['playground'] ?? false) !== true || ($action['direct'] ?? false) !== true) {
                     $this->showSaved();
                 }
+                $before = $this->frame?->screen;
                 $this->loadLive();
+                if ($before && $this->frame && ! $this->readError) {
+                    SuperNativeMotion::reveal($before, $this->frame->screen);
+                }
 
                 return;
             }

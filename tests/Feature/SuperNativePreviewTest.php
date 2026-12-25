@@ -1929,3 +1929,18 @@ it('submits only trusted playground quick actions with inline values once', func
         expect($writes)->toBeEmpty();
     }
 })->with([[true, true, true], [true, true, false], [false, true, true], [true, false, false]]);
+
+it('animates a full-screen reveal after a successful action only once', function (string $platform) {
+    $deck = liveJumpScreen('Deck');
+    $deck['actions'][0] = array_replace($deck['actions'][0], ['direct' => true, 'fields' => [], 'method' => 'POST']);
+    $panel = $deck;
+    $deck['screen']['tabs'] = [['url' => '/s1', 'label' => 'Explore'], ['url' => '/s2', 'label' => 'Contacts']];
+    $panel['screen']['nodes'][0]['attrs']['text'] = 'Celebration';
+    $panel['screen']['nodes'][] = ['type' => 'row', 'motion' => ['animate-duration' => 880, 'animate-loop' => true, 'scale' => 1.12], 'children' => [['type' => 'text', 'attrs' => ['text' => 'Heart']]]];
+    $reads = Http::sequence()->push($deck)->push($panel)->push($panel)->push($deck)->push($deck);
+    $preview = liveJumpPreview($reads, frames: Http::response([...liveJumpSnapshot(), 'playground' => true]), platform: $platform);
+    $preview->assertSee('Deck')->tap('Update event')->assertSee('Celebration')
+        ->assertNativeCalled('NativeUI.Transition.Set', fn ($params) => $params['type'] === 'scale_from_center');
+    $preview->call('refreshLive')->tap('Update event')->assertSee('Deck')->tap('Update event');
+    expect(array_column(array_column($preview->callsTo('NativeUI.Transition.Set'), 'params'), 'type'))->toBe(['scale_from_center', 'fade']);
+})->with(['ios', 'android']);
