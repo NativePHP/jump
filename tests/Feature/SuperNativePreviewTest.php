@@ -232,7 +232,7 @@ it('uses the live title and routes a native bar action only to the preview graph
     $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail)->push($frame), platform: 'ios');
     $preview->assertNavAction('sn-action-0')->assertDontSee('Legacy fallback');
     expect($preview->tree()['props']['title'])->toBe('People');
-    $preview->tap('sn-action-0')->assertSee('Loading screen')->wait()->assertSee('Details loaded');
+    $preview->tap('sn-action-0')->assertMissingElement('activity_indicator')->assertSee('Details loaded');
     expect($preview->tree()['props']['title'])->toBe('Online');
     $preview->pressBack()->assertSee('Current events');
     expect(liveJumpRequests('action'))->toBeEmpty();
@@ -316,24 +316,16 @@ test('the iOS tab style changes on a poll without leaving the current preview sc
         ->push($first)->push($second)->push($second), frames: $frames, platform: 'ios');
 
     $preview->assertMissingElement('native_root_tabs')->tap('Details');
-    if ($live) {
-        $preview->assertSee('Loading tab')->wait();
-    } else {
-        $preview->assertMissingElement('activity_indicator');
-    }
+    $preview->assertMissingElement('activity_indicator');
     $preview->assertSee($detail)
         ->firePoll('refreshPreview')->assertSee($detail)
         ->assertElement('native_root_tabs')->assertTabActive('Details')
         ->assertHasTab('Events');
     expect($preview->tree()['props'])->toMatchArray(['current_uri' => '/supernative', 'tab_highlight' => 'sn-s2']);
     $preview->tap('sn-s1');
-    if ($live) {
-        $preview->assertSee('Loading screen')->wait();
-    }
+    $preview->assertMissingElement('activity_indicator');
     $preview->assertTabActive('Events')->assertSee($live ? 'Live events' : 'Upcoming events')->tap('sn-s2');
-    if ($live) {
-        $preview->assertSee('Loading screen')->wait();
-    }
+    $preview->assertMissingElement('activity_indicator');
     $preview->assertTabActive('Details')->assertSee($detail)
         ->firePoll('refreshPreview')->assertSee($detail)->assertMissingElement('native_root_tabs')
         ->assertSee('Events')->assertSee('Details');
@@ -876,12 +868,12 @@ test('a live grant loads only the active screen on navigation, manual refresh an
         ->push(liveJumpScreen('Updated', 1))->push(liveJumpScreen('Refreshed', 1))
         ->push(liveJumpScreen('Back at home')), null, $frames)
         ->assertSee('Current events')->assertDontSee('Sample list')->assertDontSee('Done')->emitNative(ShakeDetected::class)->assertSee('Live')
-        ->tap('View event')->assertElement('activity_indicator')->wait()->assertSee('Details')->assertDontSee('Current events')
+        ->tap('View event')->assertMissingElement('activity_indicator')->assertSee('Details')->assertDontSee('Current events')
         ->firePoll('refreshPreview')->assertSee('Details')
         ->firePoll('refreshPreview')->assertSee('Updated')
         ->tap('Live')->assertSee('Alex (demo)')->assertSee('Remove event')
         ->tap('Refresh data')->assertElement('activity_indicator')->wait()->assertSee('Refreshed')
-        ->tap('Return to list')->assertElement('activity_indicator')->wait()->assertSee('Back at home');
+        ->tap('Return to list')->assertMissingElement('activity_indicator')->assertSee('Back at home');
     $reads = liveJumpRequests('live');
     expect(array_map(fn ($request) => $request->data(), $reads))
         ->toBe(array_map(fn ($path) => ['screen' => $path], ['/s1', '/s2', '/s2', '/s2', '/s1']));
@@ -955,7 +947,7 @@ test('sample previews cannot read or write live data via UI or crafted taps', fu
 
 test('live failure never falls back to a sample or an older screen and the user can manually recover', function () {
     liveJumpPreview(Http::sequence()->push(liveJumpScreen())->pushStatus(502)->pushStatus(403)->push(liveJumpScreen('Ready', 1)))
-        ->tap('View event')->assertElement('activity_indicator')->wait()->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Sample detail')
+        ->tap('View event')->assertMissingElement('activity_indicator')->assertSee('Live data unavailable')->assertDontSee('Current events')->assertDontSee('Sample detail')
         ->assertDontSee('Comment')->call('go', 'action:23')->assertDontSee('Review changes')
         ->tap('Try again')->assertElement('activity_indicator')->wait()->assertSee('Sign in to the app in SuperNative, then scan a new live preview code.')
         ->tap('Try again')->assertElement('activity_indicator')->wait()->assertSee('Ready')->emitNative(ShakeDetected::class)->assertSee('Comment')->assertDontSee('Live data unavailable');
@@ -1033,7 +1025,7 @@ test('a live comment uses the displayed screen identity and remains separate fro
     $live = liveJumpScreen('Details', 1);
     $live['screen']['name'] = 'Friday swim';
     liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push($live))
-        ->tap('View event')->assertElement('activity_indicator')->wait()->emitNative(ShakeDetected::class)->tap('Comment')->assertSee('Friday swim')->call('openLive')
+        ->tap('View event')->assertMissingElement('activity_indicator')->emitNative(ShakeDetected::class)->tap('Comment')->assertSee('Friday swim')->call('openLive')
         ->call('refreshLive')->call('openAction', 24)->assertDontSee('Delete')
         ->input('comment', 'Move this date')->tap('Send to AI')->assertSee('Comment sent');
     expect(liveJumpRequests())->toBeEmpty()->and(liveJumpRequests('live'))->toHaveCount(2)
@@ -1107,7 +1099,7 @@ it('marks the active live preview, never a sample or the next screen', function 
     $detail['screen']['header_background'] = 'bg-black';
     $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail), platform: 'ios');
     expect($preview->tree()['props']['ref'] ?? null)->toBe('jump-supernative-header-7455AA-151515');
-    $preview->tap('View event')->assertSee('Loading screen')->wait()->assertSee('Next');
+    $preview->tap('View event')->assertMissingElement('activity_indicator')->assertSee('Next');
     expect($preview->tree()['props']['ref'] ?? '')->toBe('jump-supernative-header-000000-000000');
 });
 
@@ -1190,7 +1182,7 @@ it('uses the live screen color and ignores a nested card color when leaving it',
     $detail['screen']['nodes'][0]['attrs']['class'] = 'bg-[#EF1234]';
     $preview = liveJumpPreview(Http::sequence()->push($frame)->push($detail), platform: 'ios');
     expect($preview->tree()['style']['bg_color'])->toBe('#204162');
-    $preview->tap('View event')->assertElement('activity_indicator')->wait()->assertSee('Real detail');
+    $preview->tap('View event')->assertMissingElement('activity_indicator')->assertSee('Real detail');
     expect($preview->tree()['style']['bg_color'])->not->toBe('#204162', '#EF1234')
         ->and($preview->tree()['layout']['safe_area'])->toBe(1);
 });
@@ -1472,18 +1464,14 @@ it('rejects undeclared row action destinations and malformed menu options', func
     liveJumpPreview(Http::response($frame))->assertSee('Live data unavailable');
 })->with([[['target' => 'action:99']], [['target' => "go('back')"]], [['group' => 'callback']], [['color' => 'red;']], [['confirm' => 'yes']]]);
 
-it('spins only on the live button tapped when two buttons open the same destination', function (string $platform) {
+it('navigates without an extra spinner when two buttons open the same destination', function (string $platform) {
     $frame = liveJumpScreen();
     $frame['screen']['nodes'][] = [
         'type' => 'pressable', 'to' => '/s2',
         'children' => [['type' => 'text', 'attrs' => ['text' => 'View from footer']]],
     ];
     $preview = liveJumpPreview(Http::sequence()->push($frame)->push(liveJumpScreen('Fresh detail', 1)), platform: $platform);
-    $preview->tap('View from footer')->assertElement('pressable', fn ($node) => ($node['children'][0]['props']['text'] ?? '') === 'View from footer'
-        && str_contains(json_encode($node), '"activity_indicator"'));
-    expect(substr_count(json_encode($preview->tree()), '"activity_indicator"'))->toBe(1);
-    expect(liveJumpRequests('live'))->toHaveCount(1);
-    $preview->wait()->assertSee('Fresh detail')->assertMissingElement('activity_indicator');
+    $preview->tap('View from footer')->assertSee('Fresh detail')->assertMissingElement('activity_indicator');
     expect(liveJumpRequests('live'))->toHaveCount(2);
 })->with(['android', 'ios']);
 
@@ -1816,7 +1804,7 @@ it('renders the destination skeleton and ignores stale reads after quick back na
     $bridge = Native::fakeBridge()->respondTo('AsyncTask.Dispatch', ['success' => true]);
     $preview = liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push(liveJumpScreen('Old detail', 1))->push(liveJumpScreen('Fresh list')), platform: $platform);
     AsyncTask::clearFake();
-    $preview->assertSee('Current events')->tap('View event')->wait()
+    $preview->assertSee('Current events')->tap('View event')->assertMissingElement('activity_indicator')
         ->assertElement('column', fn ($node) => ($node['props']['ref'] ?? '') === 'live-skeleton')
         ->assertDontSee('Current events')->assertDontSee('Sample detail')->assertDontSee('Update event');
     $first = $bridge->callsTo('AsyncTask.Dispatch')[0]['params']['id'];

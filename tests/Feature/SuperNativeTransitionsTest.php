@@ -137,7 +137,7 @@ it('animates to the destination before the live read and keeps failed reads out 
     $frame = fn ($index) => ['screen' => $data['screens'][$index], 'account' => 'Hiker', 'actions' => []];
     $reads = Http::sequence()->push($frame(0))->push($frame(1))->push('', 409);
     $preview = previewTransitions($data, live: $reads)
-        ->tap('Open')->wait()->assertNavTitle('Trail')->assertElement('activity_indicator')->assertDontSee('Close')
+        ->tap('Open')->assertNavTitle('Trail')->assertMissingElement('activity_indicator')->assertDontSee('Close')
         ->assertNativeCalled('NativeUI.Transition.Set', fn ($p) => $p['type'] === 'slide_from_bottom');
     $complete = function ($index) use ($bridge, $preview) {
         $id = $bridge->callsTo('AsyncTask.Dispatch')[$index]['params']['id'];
@@ -147,7 +147,7 @@ it('animates to the destination before the live read and keeps failed reads out 
     };
     $complete(0)->assertMissingElement('activity_indicator')->assertSee('Close')
         ->assertNativeCalledTimes('NativeUI.Transition.Set', 1)
-        ->pressBack()->assertNavTitle('Trips')->assertElement('activity_indicator');
+        ->pressBack()->assertNavTitle('Trips')->assertMissingElement('activity_indicator');
     $complete(1)->assertSee('Live data unavailable')->assertDontSee('Open')->assertDontSee('Close');
 });
 
