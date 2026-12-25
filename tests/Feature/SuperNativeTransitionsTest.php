@@ -5,6 +5,9 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Native\Mobile\Edge\Transition;
+use Native\Mobile\Events\Async\AsyncTaskFinished;
+use Native\Mobile\Support\AsyncTaskRunner;
+use Native\Mobile\Support\AsyncTaskTransport;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 
@@ -126,19 +129,26 @@ it('uses the tapped title bar action and the confirmed swipe action', function (
         ->assertNativeCalled('NativeUI.Transition.Set', fn ($p) => $p['type'] === 'fade');
 });
 
-it('waits for a verified live screen before animating and skips failed reads', function () {
+it('animates to the destination before the live read and keeps failed reads out of the UI', function () {
+    $bridge = Native::fakeBridge()->respondTo('AsyncTask.Dispatch', ['success' => true]);
     $data = previewTransitionsData();
     $data['live'] = true;
+    $data['screens'][1]['enter'] = 'slide_from_bottom';
     $frame = fn ($index) => ['screen' => $data['screens'][$index], 'account' => 'Hiker', 'actions' => []];
-    $trail = $frame(1);
-    $trail['screen']['enter'] = 'slide_from_bottom';
-    $reads = Http::sequence()->push($frame(0))->push($trail)->push('', 409);
-    previewTransitions($data, live: $reads)
-        ->tap('Open')->assertElement('activity_indicator')->assertNavTitle('Trips')
-        ->assertNativeNotCalled('NativeUI.Transition.Set')
-        ->wait()->assertMissingElement('activity_indicator')->assertNavTitle('Trail')
-        ->assertNativeCalled('NativeUI.Transition.Set', fn ($p) => $p['type'] === 'slide_from_bottom')
-        ->pressBack()->assertNativeCalledTimes('NativeUI.Transition.Set', 1);
+    $reads = Http::sequence()->push($frame(0))->push($frame(1))->push('', 409);
+    $preview = previewTransitions($data, live: $reads)
+        ->tap('Open')->wait()->assertNavTitle('Trail')->assertElement('activity_indicator')->assertDontSee('Close')
+        ->assertNativeCalled('NativeUI.Transition.Set', fn ($p) => $p['type'] === 'slide_from_bottom');
+    $complete = function ($index) use ($bridge, $preview) {
+        $id = $bridge->callsTo('AsyncTask.Dispatch')[$index]['params']['id'];
+        $result = AsyncTaskRunner::invoke(unserialize(AsyncTaskTransport::readPayload($id)));
+
+        return $preview->emitNative(AsyncTaskFinished::class, ['id' => $id, 'result' => $result]);
+    };
+    $complete(0)->assertMissingElement('activity_indicator')->assertSee('Close')
+        ->assertNativeCalledTimes('NativeUI.Transition.Set', 1)
+        ->pressBack()->assertNavTitle('Trips')->assertElement('activity_indicator');
+    $complete(1)->assertSee('Live data unavailable')->assertDontSee('Open')->assertDontSee('Close');
 });
 
 it('only transitions when a relay moves the screen and validates its override', function () {

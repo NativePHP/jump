@@ -48,6 +48,10 @@ final class SuperNativePreview extends NativeComponent
 
     private ?string $token = null;
 
+    private ?string $navigationRead = null;
+
+    private int $navigationDeadline = 0;
+
     private int $expires = 0;
 
     private ?string $etag = null;
@@ -205,10 +209,15 @@ final class SuperNativePreview extends NativeComponent
 
     private function receiveEditResult(Response $response): void
     {
+        $this->applyEditResult($response->header('X-Jump-Edit-Result'));
+    }
+
+    private function applyEditResult(string $result): void
+    {
         if (! isset($this->pendingEdits[$this->current])) {
             return;
         }
-        $result = $response->header('X-Jump-Edit-Result');
+
         if ($result === 'superseded') {
             $this->dismissEditReview();
         } elseif (in_array($result, ['changed', 'unchanged', 'failed'], true)) {
@@ -315,6 +324,14 @@ final class SuperNativePreview extends NativeComponent
         }
         if ($this->expires <= time()) {
             $this->endPreview();
+
+            return;
+        }
+        if ($this->navigationRead !== null) {
+            // Native callbacks may be discarded while another route covers Jump.
+            if (time() >= $this->navigationDeadline) {
+                $this->finishLiveRead($this->navigationRead, $this->current, 0);
+            }
 
             return;
         }
@@ -514,7 +531,7 @@ final class SuperNativePreview extends NativeComponent
             $this->editResult = null;
             $this->updating = false;
             if ($this->snapshot['live'] ?? false) {
-                $this->loadLive();
+                $this->loadLive(true);
             }
             $this->finishNavigation($outgoing, $outgoingFrame, $destination === 'back', $transition);
         }
@@ -550,7 +567,7 @@ final class SuperNativePreview extends NativeComponent
 
     // Keep live content separate from the sample snapshot. A failed load must
     // never show another screen's data, or imply that sample values are real.
-    private function loadLive(): void
+    private function loadLive(bool $background = false): void
     {
         if (! $this->liveSession()) {
             return;
@@ -558,32 +575,73 @@ final class SuperNativePreview extends NativeComponent
         $this->frame = null;
         $this->readError = null;
         $this->editResult = null;
+        $id = $this->navigationRead = (string) Str::uuid();
+        $this->navigationDeadline = time() + 15;
+        $path = $this->current;
+        $token = $this->token;
+        $edit = $this->pendingEdits[$path] ?? null;
+        $read = static function () use ($token, $path, $edit): array {
+            $request = self::request($token)->withHeaders(['X-Jump-Photo-Messages' => '1']);
+            if ($edit !== null) {
+                $request->withHeaders(['X-Jump-Edit' => $edit]);
+            }
+            try {
+                $response = $request->post(self::BASE.'/live', ['screen' => $path]);
+
+                return [$response->status(), $response->ok() ? $response->body() : '', $response->header('X-Jump-Edit-Result')];
+            } catch (ConnectionException) {
+                return [0, '', ''];
+            }
+        };
         try {
-            $response = $this->previewRead()->withHeaders(['X-Jump-Photo-Messages' => '1'])->post(self::BASE.'/live', ['screen' => $this->current]);
-            if ($response->status() === 403 && $this->authHost !== null) {
+            if ($background) {
+                $this->async($read)->timeout(12)
+                    ->finished(fn (array $result) => $this->finishLiveRead($id, $path, ...$result))
+                    ->failed(fn () => $this->finishLiveRead($id, $path, 0))
+                    ->start();
+
+                return;
+            }
+            $this->finishLiveRead($id, $path, ...$read());
+        } catch (Throwable) {
+            $this->finishLiveRead($id, $path, -1);
+        }
+    }
+
+    private function finishLiveRead(string $id, string $path, int $status, string $body = '', string $edit = ''): void
+    {
+        if ($this->navigationRead !== $id || $this->current !== $path) {
+            return;
+        }
+        $this->navigationRead = null;
+        if (! $this->liveSession()) {
+            return;
+        }
+        try {
+            if ($status === 403 && $this->authHost !== null) {
                 $this->reloadAccount(true);
 
                 return;
             }
-            if (in_array($response->status(), [401, 404, 410], true)) {
+            if (in_array($status, [401, 404, 410], true)) {
                 $this->endPreview();
 
                 return;
             }
-            if ($response->ok() && strlen($response->body()) <= self::LIMIT) {
+            if ($status === 200 && strlen($body) <= self::LIMIT) {
                 $this->frame = SuperNativeLive::fromResponse($this->snapshot, $this->current,
-                    json_decode($response->body(), true, 128, JSON_THROW_ON_ERROR));
-                $this->receiveEditResult($response);
+                    json_decode($body, true, 128, JSON_THROW_ON_ERROR));
+                $this->applyEditResult($edit);
             } else {
-                $this->readError = match ($response->status()) {
+                $this->readError = match ($status) {
+                    0 => 'Couldn’t reach SuperNative. Check your connection and try again.',
+                    -1 => 'Jump couldn’t verify the live screen. Try refreshing.',
                     403 => 'Sign in to the app in SuperNative, then scan a new live preview code.',
                     409 => 'This screen or its server is unavailable. Refresh after checking SuperNative.',
                     429 => 'Too many requests. Wait a minute, then refresh.',
                     default => 'Live data is unavailable. Check the connection and try again.',
                 };
             }
-        } catch (ConnectionException) {
-            $this->readError = 'Couldn’t reach SuperNative. Check your connection and try again.';
         } catch (Throwable) {
             $this->readError = 'Jump couldn’t verify the live screen. Try refreshing.';
         }
@@ -895,7 +953,7 @@ final class SuperNativePreview extends NativeComponent
 
     public function openComment(): void
     {
-        if ($this->updating || $this->needsAuth() || $this->sendingComment || $this->commentTarget !== null || $this->liveOpen || $this->readError || ! $this->snapshot || ! $this->token) {
+        if ($this->navigationRead !== null || $this->updating || $this->needsAuth() || $this->sendingComment || $this->commentTarget !== null || $this->liveOpen || $this->readError || ! $this->snapshot || ! $this->token) {
             return;
         }
         if ($this->expires <= time()) {
@@ -1052,6 +1110,7 @@ final class SuperNativePreview extends NativeComponent
 
     private function clearAccountContent(): void
     {
+        $this->navigationRead = null;
         $this->stopPreviewAudio();
         $this->previewValues = [];
         $this->gestures = null;
@@ -1154,6 +1213,7 @@ final class SuperNativePreview extends NativeComponent
 
         return view($this->snapshot === null ? 'native.supernative-status' : 'native.supernative', [
             'connecting' => $this->token !== null,
+            'loadingScreen' => $this->navigationRead !== null,
             'nativeBar' => $bar,
             'toolsOpen' => $this->toolsOpen,
             ...$this->authView(),
