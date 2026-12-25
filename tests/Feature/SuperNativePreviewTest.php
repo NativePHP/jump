@@ -5,6 +5,8 @@ use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Native\Mobile\AsyncTask;
+use Native\Mobile\Events\App\AppBackgrounded;
+use Native\Mobile\Events\App\AppForegrounded;
 use Native\Mobile\Events\Async\AsyncTaskFailed;
 use Native\Mobile\Events\Async\AsyncTaskFinished;
 use Native\Mobile\Events\Motion\ShakeDetected;
@@ -1826,4 +1828,83 @@ it('highlights only declared parent tabs on nested preview screens', function ()
             ->and(SuperNativeRenderer::activeTab($screen, '/s1'))->toBe('/s1');
     }
     expect(SuperNativeRenderer::activeTab(['tabs' => $tabs, 'active_tab' => '/s9'], '/s4'))->toBe('/s4');
+});
+
+test('a backgrounded preview suspends reads and resumes with its validator on the next tick', function (string $platform) {
+    $tag = '"'.hash('sha256', 'one').'"';
+    $frames = Http::sequence()->push(liveJumpSnapshot(), 200, ['ETag' => 'W/'.$tag])->push('', 304);
+    $screen = liveJumpPreview(Http::response(liveJumpScreen()), frames: $frames, platform: $platform)
+        ->emitNative(AppBackgrounded::class)->firePoll('refreshPreview')->firePoll('refreshPreview');
+    expect(liveJumpRequests('relay'))->toHaveCount(1);
+    $screen->emitNative(AppForegrounded::class, ['secondsAway' => 25])
+        ->firePoll('refreshPreview')->assertSee('Current events');
+    expect(liveJumpRequests('relay')[1]->header('If-None-Match'))->toBe([$tag])
+        ->and(liveJumpRequests('live'))->toHaveCount(1);
+})->with(['ios', 'android']);
+
+test('idle heartbeats slow down but revoked grants still remove private data', function () {
+    $tag = '"'.hash('sha256', 'one').'"';
+    $frames = Http::sequence()->push(liveJumpSnapshot(), 200, ['ETag' => 'bad', 'X-Jump-Revision' => $tag])
+        ->push('', 304)->push('', 304)->push('', 304)->pushStatus(410);
+    $screen = liveJumpPreview(Http::response(liveJumpScreen()), frames: $frames)
+        ->firePoll('refreshPreview')->firePoll('refreshPreview')->firePoll('refreshPreview');
+    $this->travel(6)->seconds();
+    $screen->firePoll('refreshPreview')->assertSee('Current events');
+    expect(liveJumpRequests('relay'))->toHaveCount(4)
+        ->and(liveJumpRequests('relay')[1]->header('If-None-Match'))->toBe([$tag]);
+    $this->travel(4)->seconds();
+    $screen->firePoll('refreshPreview')->assertSee('ended.')->assertDontSee('Current events');
+});
+
+test('transient relay outages back off and preserve the paired grant', function (int $status, int $seconds) {
+    $frames = Http::sequence()->push(liveJumpSnapshot())->pushStatus($status)->push('', 304);
+    $screen = liveJumpPreview(Http::response(liveJumpScreen()), frames: $frames)
+        ->firePoll('refreshPreview')->assertSee('Reconnecting…')->firePoll('refreshPreview')->assertSee('Current events');
+    expect(liveJumpRequests('relay'))->toHaveCount(2);
+    $this->travel($seconds)->seconds();
+    $screen->firePoll('refreshPreview')->assertDontSee('Reconnecting…')->assertSee('Current events');
+    expect(liveJumpRequests('relay'))->toHaveCount(3)->and(liveJumpRequests('live'))->toHaveCount(1);
+})->with([[503, 2], [429, 60]]);
+
+test('a transient live read backs off and recovers without writes or sample content', function (int $status) {
+    $frames = Http::sequence()->push(liveJumpSnapshot(), 200, ['ETag' => '"'.hash('sha256', 'one').'"'])
+        ->push('', 304)->push('', 304)->push('', 304)->push('', 304);
+    $screen = liveJumpPreview(Http::sequence()->pushStatus($status)->pushStatus($status)->push(liveJumpScreen('Recovered')), frames: $frames)
+        ->firePoll('refreshPreview')->assertSee('Live data unavailable')->assertDontSee('Sample list');
+    expect(liveJumpRequests('live'))->toHaveCount(1);
+    $this->travel(10)->seconds();
+    $screen->firePoll('refreshPreview')->assertSee('Live data unavailable');
+    $this->travel(10)->seconds();
+    $screen->firePoll('refreshPreview')->assertSee('Live data unavailable');
+    expect(liveJumpRequests('live'))->toHaveCount(2);
+    $this->travel(10)->seconds();
+    $screen->firePoll('refreshPreview')->assertSee('Recovered');
+    expect(liveJumpRequests('live'))->toHaveCount(3)->and(liveJumpRequests())->toBeEmpty();
+})->with([502, 503, 504]);
+
+test('a peer version change waits for an open draft to close then refreshes once', function (int $status) {
+    $headers = fn ($id) => ['ETag' => '"'.hash('sha256', 'one').'"', 'X-Jump-Data-Version' => str_repeat($id, 32)];
+    $frames = Http::sequence()->push(liveJumpSnapshot(), 200, $headers('a'))
+        ->push($status === 304 ? '' : liveJumpSnapshot(), $status, $headers('b'))
+        ->push('', 304, $headers('b'))->push('', 304, $headers('b'));
+    $screen = liveJumpPreview(Http::sequence()->push(liveJumpScreen())->push(liveJumpScreen('Peer updated')), frames: $frames)
+        ->tap('Update event')->input('live-field-0', 'Evening swim')->firePoll('refreshPreview')
+        ->tap('Review changes')->assertSee('Evening swim');
+    expect(liveJumpRequests('live'))->toHaveCount(1);
+    $screen->call('closeLive')->firePoll('refreshPreview')->assertSee('Peer updated')->firePoll('refreshPreview');
+    expect(liveJumpRequests('live'))->toHaveCount(2)->and(liveJumpRequests())->toBeEmpty();
+})->with([304, 200]);
+
+test('peer changes wait while typing inline before the review opens and resume after saving', function () {
+    $frame = liveJumpScreen('Morning');
+    $frame['screen']['nodes'][] = ['type' => 'text', 'attrs' => ['text' => 'Event name'],
+        'control' => ['id' => 8, 'kind' => 'input', 'limit' => 80, 'group' => substr(hash('sha256', 'form.title'), 0, 16)]];
+    $version = fn ($id) => ['X-Jump-Data-Version' => str_repeat($id, 32)];
+    $frames = Http::sequence()->push(liveJumpSnapshot(), 200, $version('a'))
+        ->push('', 304, $version('b'))->push('', 304, $version('c'));
+    liveJumpPreview(Http::sequence()->push($frame)->push($frame)->push(liveJumpScreen('Another update')), frames: $frames)
+        ->input('preview-8', 'Evening swim')->firePoll('refreshPreview')
+        ->assertSee('Morning')->tap('Update event')->tap('Review changes')->assertSee('Evening swim')
+        ->tap('Send')->wait()->firePoll('refreshPreview')->assertSee('Another update');
+    expect(liveJumpRequests('live'))->toHaveCount(3)->and(liveJumpRequests())->toHaveCount(1);
 });

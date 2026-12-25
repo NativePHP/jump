@@ -41,7 +41,7 @@ function appAuthLive(): array
     ]]];
 }
 
-function appAuthVisit(mixed $relay, mixed $accounts = null, mixed $live = null): TestableComponent
+function appAuthVisit(mixed $relay, mixed $accounts = null, mixed $live = null, ?string $platform = null): TestableComponent
 {
     Http::preventStrayRequests();
     Http::fake([
@@ -53,7 +53,7 @@ function appAuthVisit(mixed $relay, mixed $accounts = null, mixed $live = null):
     ]);
     app()->instance('jump.pending-supernative', str_repeat('A', 64));
 
-    return Native::visit('/supernative');
+    return Native::visit('/supernative', platform: $platform);
 }
 
 function appAuthRequests(string $endpoint = 'auth'): array
@@ -134,3 +134,29 @@ test('the live menu and bound logout actions ask first and wipe the protected sc
     expect($payload)->toBe(['mode' => 'logout', 'request_id' => $payload['request_id']])
         ->and(appAuthRequests('action'))->toBeEmpty()->and(appAuthRequests('live'))->toHaveCount(1);
 })->with(['menu', 'path', 'action']);
+
+test('trusted Jump account chrome stays visible and peer changes preserve private typing', function (string $platform) {
+    $app = appAuthData();
+    $app['theme']['light']['primary'] = $platform === 'android' ? '#FFF2EB' : '#AA274A';
+    $app['screens'][1]['name'] = 'Untrusted remote title';
+    $frames = Http::sequence()
+        ->push($app, 200, ['X-Jump-Data-Version' => str_repeat('a', 32)])
+        ->push('', 304, ['X-Jump-Data-Version' => str_repeat('b', 32)])
+        ->push($app, 200, ['X-Jump-Data-Version' => str_repeat('c', 32)])
+        ->push(appAuthData(true));
+    $screen = appAuthVisit($frames, Http::response(['signed_in' => true]), platform: $platform)
+        ->assertSee('Jump preview')->assertSee('Done')->assertSee('hush-demo.laravel.cloud')
+        ->assertSkiaCanvas('jump-account-mark')->assertSkiaCanvas('jump-account-seal')
+        ->assertDontSee('Untrusted remote prompt')->assertDontSee('Untrusted remote title')
+        ->tap('Create account')->assertSee('Create your account')->assertSee('hush-demo.laravel.cloud')
+        ->tap('Back to sign in')->tap('Forgot password?')->assertSee('Reset password')->assertSee('Jump preview')
+        ->tap('Back to sign in')->assertSee('Welcome back')
+        ->input('app-email', 'typing@example.test')->input('app-password', 'Private typing');
+    $generation = $screen->instance()->render()->getData()['authGeneration'];
+    $screen->firePoll('refreshPreview')->firePoll('refreshPreview')->assertSee('Sign in');
+    expect($screen->instance()->render()->getData()['authGeneration'])->toBe($generation)
+        ->and(appAuthRequests())->toBeEmpty()->and(appAuthRequests('live'))->toBeEmpty()
+        ->and(json_encode($screen->tree()))->not->toContain('typing@example.test', 'Private typing');
+    $screen->tap('Sign in')->wait()->assertSee('Private contact')->assertDontSee('Jump preview');
+    expect(appAuthRequests()[0]->data())->toMatchArray(['email' => 'typing@example.test', 'password' => 'Private typing']);
+})->with(['ios', 'android']);

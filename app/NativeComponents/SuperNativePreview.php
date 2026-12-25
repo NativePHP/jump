@@ -26,6 +26,8 @@ use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\Layouts\Builders\TabBarOptions;
 use Native\Mobile\Edge\NativeComponent;
 use Native\Mobile\Edge\Transition;
+use Native\Mobile\Events\App\AppBackgrounded;
+use Native\Mobile\Events\App\AppForegrounded;
 use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Events\Scanner\ScannerCancelled;
@@ -79,6 +81,20 @@ final class SuperNativePreview extends NativeComponent
     private ?string $reconnectScan = null;
 
     private int $missed = 0;
+
+    private bool $backgrounded = false;
+
+    private int $unchanged = 0;
+
+    private int $nextRelay = 0;
+
+    private ?string $dataVersion = null;
+
+    private bool $dataChanged = false;
+
+    private int $liveFailures = 0;
+
+    private int $retryLiveAt = 0;
 
     public string $comment = '';
 
@@ -316,10 +332,89 @@ final class SuperNativePreview extends NativeComponent
         return [$outgoing, $this->frame, $back, $transition];
     }
 
+    #[On(AppBackgrounded::class)]
+    public function pausePreview(): void
+    {
+        $this->backgrounded = true;
+    }
+
+    #[On(AppForegrounded::class)]
+    public function resumePreview(): void
+    {
+        $this->backgrounded = false;
+        $this->unchanged = 0;
+        if (! $this->missed) {
+            $this->nextRelay = 0;
+        }
+        // Let the next tick refresh. Android also resumes when the camera
+        // closes, before the image result has necessarily reached this screen.
+    }
+
+    private function relayUnavailable(int $status): void
+    {
+        $this->unchanged = 0;
+        $this->missed++;
+        $this->message = 'Reconnecting…';
+        // A single dropped packet can retry on the next native tick.
+        $delay = match (true) {
+            $status === 429 => 60,
+            $status === 0 && $this->missed === 1 => 0,
+            default => min(30, 2 ** min(5, $this->missed)),
+        };
+        $this->nextRelay = now()->getTimestamp() + $delay;
+    }
+
+    private static function revision(Response $response): ?string
+    {
+        // Compression proxies may weaken or strip the relay's validator.
+        foreach (['ETag', 'X-Jump-Revision'] as $header) {
+            if (preg_match('/^(?:W\/)?("[a-f0-9]{64}")$/D', $response->header($header) ?? '', $match)) {
+                return $match[1];
+            }
+        }
+
+        return null;
+    }
+
+    private function liveReadDue(Response $response): bool
+    {
+        if (! ($this->snapshot['live'] ?? false) || $this->needsAuth()) {
+            return false;
+        }
+
+        // A peer can change the data without changing the design ETag.
+        // Latch invalidation across polls while a form or photo is open.
+        $version = $response->header('X-Jump-Data-Version');
+        if (is_string($version) && preg_match('/^[a-f0-9]{32}$/D', $version)) {
+            if ($this->dataVersion !== null && $version !== $this->dataVersion) {
+                $this->dataChanged = true;
+            }
+            $this->dataVersion = $version;
+        }
+
+        if ($this->liveOpen || $this->commentTarget || $this->editing || $this->navigationRead) {
+            return false;
+        }
+
+        // Inline inputs are keyed by the entire screen, including the
+        // displayed data. Replacing it mid-keystroke would orphan a draft
+        // before the user even opens the review sheet.
+        if ($this->dataChanged && $this->frame && $this->previewValues) {
+            $revision = (new SuperNativeControls($this->frame->screen))->revision;
+            if (array_any($this->previewValues[$revision] ?? [], static fn ($value) => $value !== '')) {
+                return false;
+            }
+        }
+
+        return $this->retryLiveAt > 0
+            ? $this->retryLiveAt <= now()->getTimestamp()
+            : $this->dataChanged && ! $this->readError;
+    }
+
     #[Poll(2000)]
     public function refreshPreview(): void
     {
-        if ($this->token === null || $this->sendingComment) {
+        if ($this->token === null || $this->sendingComment || $this->backgrounded) {
             return;
         }
         if ($this->expires <= time()) {
@@ -335,6 +430,10 @@ final class SuperNativePreview extends NativeComponent
 
             return;
         }
+        if ($this->nextRelay > now()->getTimestamp() && ($this->missed || ! isset($this->pendingEdits[$this->current]))) {
+            return;
+        }
+        $this->nextRelay = 0;
         try {
             $request = $this->previewRead();
             if ($this->etag !== null) {
@@ -344,9 +443,15 @@ final class SuperNativePreview extends NativeComponent
                 $request->withHeaders(['X-Jump-Screen' => $this->current]);
             }
             $response = $request->get(self::BASE.'/relay');
+            if ($response->serverError() || $response->status() === 429) {
+                $this->relayUnavailable($response->status());
+
+                return;
+            }
             // A screen being edited can temporarily leave the ready list. Keep
             // its last complete frame, navigation stack, draft and validator.
             if ($response->status() === 202 && $response->json('updating') === true) {
+                $this->unchanged = 0;
                 $this->editResult = null;
                 if (! $this->updating) {
                     $this->editProgressHidden = false;
@@ -362,12 +467,22 @@ final class SuperNativePreview extends NativeComponent
                 $this->updating = false;
                 $this->missed = 0;
                 $this->message = null;
+                $visit = $this->lastSimulatorVisit;
                 $moved = $this->followSimulator($response);
+                $refreshData = $this->liveReadDue($response);
+                // The builder's heartbeat expires after 20 seconds. Poll fast
+                // while editing, then stay comfortably inside that window.
+                if (! ($this->snapshot['live'] ?? false) || $visit !== $this->lastSimulatorVisit
+                    || $resuming || $refreshData || $this->dataChanged || isset($this->pendingEdits[$this->current])) {
+                    $this->unchanged = 0;
+                } elseif (++$this->unchanged >= 3) {
+                    $this->nextRelay = now()->getTimestamp() + 10;
+                }
                 if ($this->snapshot['live'] ?? false) {
                     // The edit may finish between polls, or the receipt may
                     // arrive just after the relay served the changed markup.
                     $receipt = $response->header('X-Jump-Edit-Result');
-                    if ($moved || $resuming || ($receipt && $receipt !== $this->editResult && ! $this->readError)) {
+                    if ($moved || $resuming || $refreshData || ($receipt && $receipt !== $this->editResult && ! $this->readError)) {
                         $this->loadLive();
                     }
                 } elseif (! $moved) {
@@ -404,8 +519,8 @@ final class SuperNativePreview extends NativeComponent
             $this->updating = false;
             $this->gestures?->scrolling->behindSheet();
             $this->snapshot = $data;
-            $etag = $response->header('ETag');
-            $this->etag = is_string($etag) && preg_match('/^"[a-f0-9]{64}"$/D', $etag) ? $etag : null;
+            $this->unchanged = 0;
+            $this->etag = self::revision($response);
             if ($previousTag !== $this->etag) {
                 $this->previewValues = [];
             }
@@ -430,22 +545,20 @@ final class SuperNativePreview extends NativeComponent
                 $this->receiveEditResult($response);
             }
             $this->history = array_values(array_intersect($this->history, $paths));
+            $refreshData = $this->liveReadDue($response);
             if ($this->checkingAccess) {
                 // A protected API denied access but the grant is still signed
                 // in. Do not recursively repeat that read on another 403.
                 $this->readError = 'This account does not have access. Refresh or log out from Live.';
-            } elseif (($data['live'] ?? false) && ($moved || $resuming || $this->etag === null || $this->etag !== $previousTag)) {
+            } elseif (($data['live'] ?? false) && ($moved || $resuming || $this->etag !== $previousTag
+                || $refreshData || ($this->etag === null && ! $this->retryLiveAt))) {
                 $this->loadLive();
             }
             if ($moved) {
                 $this->finishNavigation(...$moved);
             }
         } catch (ConnectionException) {
-            if (++$this->missed >= 3) {
-                $this->endPreview('Lost the connection to SuperNative. Scan a new code to resume.');
-            } else {
-                $this->message = 'Reconnecting…';
-            }
+            $this->relayUnavailable(0);
         } catch (Throwable) {
             $this->endPreview('This design needs a newer version of Jump or a simpler screen.');
         }
@@ -532,6 +645,11 @@ final class SuperNativePreview extends NativeComponent
             $this->current = $destination;
         }
         if ($this->current !== $from) {
+            $this->unchanged = 0;
+            if (! $this->missed) {
+                $this->nextRelay = 0;
+            }
+            $this->liveFailures = 0;
             $this->editResult = null;
             $this->updating = false;
             if ($this->snapshot['live'] ?? false) {
@@ -576,6 +694,8 @@ final class SuperNativePreview extends NativeComponent
         if (! $this->liveSession()) {
             return;
         }
+        $this->retryLiveAt = 0;
+        $this->dataChanged = false;
         $this->frame = null;
         $this->readError = null;
         $this->editResult = null;
@@ -635,8 +755,14 @@ final class SuperNativePreview extends NativeComponent
             if ($status === 200 && strlen($body) <= self::LIMIT) {
                 $this->frame = SuperNativeLive::fromResponse($this->snapshot, $this->current,
                     json_decode($body, true, 128, JSON_THROW_ON_ERROR));
+                $this->liveFailures = 0;
                 $this->applyEditResult($edit);
             } else {
+                // Only retry reads. Form posts and photo uploads require
+                // explicit confirmation, even after a network failure.
+                if (in_array($status, [0, 502, 503, 504], true)) {
+                    $this->retryLiveAt = now()->getTimestamp() + min(60, 10 * (2 ** min(3, $this->liveFailures++)));
+                }
                 $this->readError = match ($status) {
                     0 => 'Couldn’t reach SuperNative. Check your connection and try again.',
                     -1 => 'Jump couldn’t verify the live screen. Try refreshing.',
@@ -904,6 +1030,12 @@ final class SuperNativePreview extends NativeComponent
                 'request_id' => $this->writeAttempt['id'],
             ]);
             if ($response->successful() && $response->json('saved') === true) {
+                if ($this->frame && $this->previewValues) {
+                    $revision = (new SuperNativeControls($this->frame->screen))->revision;
+                    foreach ($action['fields'] as $field) {
+                        unset($this->previewValues[$revision][substr(hash('sha256', 'form.'.$field['name']), 0, 16)]);
+                    }
+                }
                 $this->closeLive();
                 $this->showSaved();
                 $this->loadLive();
@@ -1097,6 +1229,7 @@ final class SuperNativePreview extends NativeComponent
         if ($status === 409) {
             // A builder edit can start between the last poll and the tap.
             // Only a new complete snapshot can confirm actual removal.
+            $this->nextRelay = 0;
             $this->refreshPreview();
             if ($this->commentTarget && ! $this->screenUnavailable && ! $this->updating) {
                 $this->commentError = 'Couldn’t confirm this comment. Check SuperNative before trying again.';
@@ -1114,6 +1247,9 @@ final class SuperNativePreview extends NativeComponent
 
     private function clearAccountContent(): void
     {
+        $this->dataVersion = null;
+        $this->dataChanged = false;
+        $this->nextRelay = $this->retryLiveAt = $this->liveFailures = $this->unchanged = $this->missed = 0;
         $this->navigationRead = null;
         $this->stopPreviewAudio();
         $this->previewValues = [];

@@ -20,8 +20,13 @@
     @else
         @php(\App\Support\SuperNativeRenderer::render($data, $path, $frame, $canGoBack, $previewValues ?? [], $previewGestures ?? null))
     @endif
-    @if ($data && ($toolsOpen || $readError || $needsAuth))
+    @if ($data && ! $needsAuth && ($toolsOpen || $readError))
         @include('native.supernative-tools')
+    @endif
+    @if ($reconnecting && ! $showEditProgress && ! $toolsOpen && ! $readError && ! $liveOpen && ! $commentTarget)
+        <column class="absolute bottom-4 left-4 right-4 bg-theme-surface rounded-2xl py-2 px-4 shadow-lg">
+            <text class="text-center text-sm text-theme-on-surface">Reconnecting…</text>
+        </column>
     @endif
     @if ($showEditProgress)
         @php($progressTitle = $reconnecting ? 'Reconnecting…' : 'Editing '.($screenName ?: 'this screen'))
