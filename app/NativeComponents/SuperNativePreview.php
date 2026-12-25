@@ -31,6 +31,7 @@ use Native\Mobile\Events\App\AppForegrounded;
 use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Events\Scanner\ScannerCancelled;
+use Native\Mobile\Facades\Device;
 use Native\Mobile\Facades\Dialog;
 use NativePHP\JumpClient\Facades\JumpClient;
 use NativePHP\MediaPlayer\Facades\MediaPlayer;
@@ -704,8 +705,14 @@ final class SuperNativePreview extends NativeComponent
         $path = $this->current;
         $token = $this->token;
         $edit = $this->pendingEdits[$path] ?? null;
-        $read = static function () use ($token, $path, $edit): array {
+        // Resolve the device zone on the UI thread before handing off the HTTP read.
+        $zone = rescue(static fn () => Device::getTimezone(), null, report: false);
+        $read = static function () use ($token, $path, $edit, $zone): array {
+
             $request = self::request($token)->withHeaders(['X-Jump-Photo-Messages' => '1']);
+            if (is_string($zone) && in_array($zone, timezone_identifiers_list(\DateTimeZone::ALL_WITH_BC), true)) {
+                $request->withHeaders(['X-Jump-Timezone' => $zone]);
+            }
             if ($edit !== null) {
                 $request->withHeaders(['X-Jump-Edit' => $edit]);
             }
@@ -969,7 +976,17 @@ final class SuperNativePreview extends NativeComponent
             'account' => $this->frame->account, 'action' => $this->frame->actions[$id],
         ];
         $this->inputs = (new SuperNativeControls($this->frame->screen, $this->previewValues))->draft($this->editing['action']['fields']);
-        if ($this->editing['action']['method'] !== 'PHOTO' && ! $this->editing['action']['fields']) {
+        // Only the trusted relay can grant a sandbox and only the playground
+        // handler may opt a low-risk action in. Keep the same validated write path.
+        $action = $this->editing['action'];
+        if (($this->snapshot['playground'] ?? false) === true && ($action['direct'] ?? false) === true
+            && $action['method'] === 'POST' && ($action['fields'] === [] ||
+                (count($action['fields']) === 1 && $action['fields'][0]['type'] === 'text' && trim($this->inputs[0] ?? '') !== ''))) {
+            $this->reviewAction();
+            if ($this->review !== null) {
+                $this->sendAction();
+            }
+        } elseif ($action['method'] !== 'PHOTO' && ! $action['fields']) {
             $this->reviewAction();
         }
     }
@@ -1037,7 +1054,9 @@ final class SuperNativePreview extends NativeComponent
                     }
                 }
                 $this->closeLive();
-                $this->showSaved();
+                if (($this->snapshot['playground'] ?? false) !== true || ($action['direct'] ?? false) !== true) {
+                    $this->showSaved();
+                }
                 $this->loadLive();
 
                 return;
