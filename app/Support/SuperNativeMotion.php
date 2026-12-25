@@ -107,6 +107,30 @@ final class SuperNativeMotion
         }
     }
 
+    /** A successful write may replace a tabbed screen with a full-screen panel on the same route. */
+    public static function reveal(array $before, array $after): void
+    {
+        if (! $before || ! $after || $before['path'] !== $after['path'] || empty($before['tabs']) === empty($after['tabs'])) {
+            return;
+        }
+        $opening = empty($after['tabs']);
+        $panel = $opening ? $after : $before;
+        if (self::hasLoop($panel['nodes'])) {
+            self::transition($before, $after, ! $opening, $opening ? Transition::ScaleFromCenter->value : Transition::Fade->value);
+        }
+    }
+
+    private static function hasLoop(array $nodes): bool
+    {
+        foreach ($nodes as $node) {
+            if (($node['motion']['animate-loop'] ?? false) === true || self::hasLoop($node['children'] ?? [])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** Jump changes the frame inside one route. Stage the same native swap as NativeRouter. */
     public static function transition(array $from, array $to, bool $back, ?string $override = null): void
     {

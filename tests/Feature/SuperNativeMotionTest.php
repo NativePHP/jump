@@ -90,3 +90,16 @@ it('resolves sample trigger axes and discrete flicks to local commands only', fu
     $events->samples->choose($events->motionDestination($rev2, $id2, ''));
     expect($events->samples->notice())->toContain('Hide');
 });
+
+it('keeps both photo and heart loops on native image and row nodes', function () {
+    $this->motionPreview['screens'][0]['nodes'] = [
+        ['type' => 'image', 'attrs' => $this->photo['attrs'], 'motion' => ['animate-duration' => 2650, 'animate-loop' => true, 'translate-y' => -9, 'rotate' => 1.5]],
+        ['type' => 'row', 'motion' => ['animate-duration' => 880, 'animate-loop' => true, 'scale' => 1.12], 'children' => [['type' => 'text', 'attrs' => ['text' => 'Heart']]]],
+    ];
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->motionPreview, '/s1'))->toArray(new CallbackRegistry);
+    [$portrait,$heart] = $tree['children'];
+    expect($portrait['props']['animate-loop'])->toBeTrue()
+        ->and($portrait['props']['translate-y'])->toEqual(-9)
+        ->and($heart['props']['animate-loop'])->toBeTrue()
+        ->and($heart['props']['scale'])->toEqual(1.12);
+});
