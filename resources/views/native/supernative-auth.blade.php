@@ -1,5 +1,5 @@
 <scroll-view class="w-full flex-1">
-    <column class="w-full px-6 pt-7 pb-10 gap-5">
+    <column class="w-full px-6 pt-4 pb-10 gap-5">
         <column class="w-full gap-2">
             <column class="w-12 h-1 rounded-full bg-[{{ $authColor }}]"></column>
             <text class="text-3xl font-bold text-theme-on-surface">{{ $data['name'] ?? 'App preview' }}</text>

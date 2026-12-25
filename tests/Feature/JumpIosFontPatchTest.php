@@ -79,3 +79,14 @@ it('loads iOS preview fonts with a stubbed network and real CoreText', function 
     $this->assertTrue($result->successful(), $result->errorOutput());
     expect($result->output())->toContain('Jump iOS font cache passed');
 })->skip(PHP_OS_FAMILY !== 'Darwin' || ! is_executable('/usr/bin/xcrun'), 'Requires Swift and CoreText');
+
+it('copies the preview ended editorial face into both native font locations', function () {
+    $face = config('native-ui.fonts.editorial').'.ttf';
+    expect($face)->toBe('InstrumentSerif-Italic.ttf');
+    foreach (['ios' => 'NativePHP/Resources', 'android' => 'app/src/main/assets/fonts'] as $platform => $folder) {
+        $this->artisan('nativephp:native-ui:copy-fonts', [
+            '--platform' => $platform, '--build-path' => $this->build,
+        ])->assertSuccessful();
+        expect(File::get($this->build.'/'.$folder.'/'.$face))->toBe(File::get(resource_path('fonts/'.$face)));
+    }
+});
