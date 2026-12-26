@@ -3,6 +3,19 @@ import Foundation
 // NativePHP hoists system bars into a tabs/stack sentinel. Look only at the
 // active screen's outer column, never a list item, toolbar action or sheet.
 enum JumpHeaderPaint {
+    // A matching pair means the preview has one fixed header paint.
+    // Adaptive screens and Jump itself must continue following the device.
+    static func fixedDark(_ root: NativeUINode?) -> Bool? {
+        guard let root, let color = rgb(in: root, dark: false),
+              color == rgb(in: root, dark: true) else { return nil }
+        func linear(_ byte: UInt32) -> Double {
+            let channel = Double(byte & 255) / 255
+            return channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(color >> 16) + 0.7152 * linear(color >> 8) + 0.0722 * linear(color)
+        return 1.05 / (luminance + 0.05) > (luminance + 0.05) / 0.05
+    }
+
     static func rgb(in root: NativeUINode, dark: Bool) -> UInt32? {
         let shell: NativeUINode?
         switch root.type {

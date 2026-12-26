@@ -15,7 +15,8 @@ struct NodeView: View {
     var body: some View { Color.clear.overlay { Probe() } }
     struct Probe: UIViewRepresentable {
         func makeUIView(context: Context) -> UIView { UIView() }
-        func updateUIView(_ view: UIView, context: Context) { view.tag = 1234 }
+        func updateUIView(_ view: UIView, context: Context) { view.tag = 1234
+            view.accessibilityIdentifier = context.environment.colorScheme == .dark ? "dark" : "light" }
     }
 }
 #endif
@@ -32,6 +33,15 @@ enum JumpIosHeaderCheck {
         let column = node("column", ref: marker)
         let stack = node("native_root_stack", children: [node("top_bar_action"), column])
         let tabs = node("native_root_tabs", children: [node("bottom_nav_item"), column])
+        precondition(JumpHeaderPaint.fixedDark(nil) == nil)
+        precondition(JumpHeaderPaint.fixedDark(stack) == nil)
+        precondition(JumpHeaderPaint.fixedDark(node("column", ref: "invalid")) == nil)
+        for (hex, expected) in [("0b0b0c", true), ("fafbfd", false), ("000000", true), ("ffffff", false)] {
+            let fixed = node("column", ref: "jump-supernative-header-\(hex)-\(hex)")
+            for shell in [fixed, node("native_root_stack", children: [fixed]), node("native_root_tabs", children: [fixed])] {
+                precondition(JumpHeaderPaint.fixedDark(shell) == expected)
+            }
+        }
         for root in [column, stack, tabs] {
             precondition(JumpHeaderPaint.rgb(in: root, dark: false) == 0x007aff)
             precondition(JumpHeaderPaint.rgb(in: root, dark: true) == 0xaa0033)
@@ -46,6 +56,7 @@ enum JumpIosHeaderCheck {
         }
         verifyProgress()
         #if canImport(UIKit)
+        verifyOppositeAppearances()
         verifyInset()
         #endif
         print("Jump header check passed")
@@ -86,6 +97,28 @@ enum JumpIosHeaderCheck {
     }
 
     #if canImport(UIKit)
+    @MainActor static func verifyOppositeAppearances() {
+        for (pair, device, expected) in [
+            ("0b0b0c-0b0b0c", ColorScheme.light, "dark"),
+            ("ffffff-ffffff", ColorScheme.dark, "light"),
+            ("ffffff-000000", ColorScheme.dark, "dark"),
+            ("ffffff-000000", ColorScheme.light, "light")
+        ] {
+            let notice = node("pressable", ref: "supernative-edit-progress")
+            let page = node("column", ref: "jump-supernative-header-" + pair, children: [notice])
+            let tree = NativeUITree(version: 42, callbackCount: 3, root: page)
+            let host = UIHostingController(rootView: JumpPreviewLayer(tree: tree).environment(\.colorScheme, device))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            window.layer.isHidden = false
+            host.view.frame = window.bounds
+            window.addSubview(host.view)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            CATransaction.flush()
+            precondition(host.view.viewWithTag(1234)?.accessibilityIdentifier == expected)
+        }
+    }
+
     // Exercise the actual SwiftUI attachment and UIKit safe-area constraints
     // in a simulator process, without installing a test app or using a device.
     @MainActor static func verifyInset() {
