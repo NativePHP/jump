@@ -35,9 +35,11 @@ import SwiftUI
 
 struct JumpPreviewLayer: View {
     let tree: NativeUITree
+    @Environment(\.colorScheme) private var deviceScheme
 
     var body: some View {
         let layers = JumpPreviewLayers(tree)
+        let scheme = JumpHeaderPaint.fixedDark(tree.root).map { $0 ? ColorScheme.dark : .light }
         NativeTreeRenderer(tree: layers.content)
             .accessibilityHidden(layers.progress != nil)
             .overlay {
@@ -50,6 +52,7 @@ struct JumpPreviewLayer: View {
                     .ignoresSafeArea()
                 }
             }
+            .environment(\.colorScheme, scheme ?? deviceScheme)
     }
 }
 #endif

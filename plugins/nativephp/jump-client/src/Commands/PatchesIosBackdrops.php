@@ -79,7 +79,7 @@ trait PatchesIosBackdrops
             return;
         }
         $source = file_get_contents($file);
-        if (str_contains($source, 'JumpPreviewStatusBar(rgb:')) {
+        if (str_contains($source, 'JumpHeaderPaint.fixedDark(')) {
             return;
         }
 
@@ -105,7 +105,16 @@ trait PatchesIosBackdrops
                     }
                 }
         SWIFT;
-        file_put_contents($file, str_replace($anchor, $anchor."\n".$overlay, $source));
+        // Apply once above the navigation stack. Outgoing screens must not
+        // compete for the presentation's appearance during transitions.
+        $scheme = <<<'SWIFT'
+                .preferredColorScheme(
+                    JumpHeaderPaint.fixedDark(nativeUIBridge.isActive ? nativeUIBridge.currentTree?.root : nil)
+                        .map { $0 ? ColorScheme.dark : ColorScheme.light }
+                )
+        SWIFT;
+        $addition = str_contains($source, 'JumpPreviewStatusBar(rgb:') ? $scheme : $scheme."\n".$overlay;
+        file_put_contents($file, str_replace($anchor, $anchor."\n".$addition, $source));
     }
 
     /** SwiftUI extends shape fills through the status bar, but images stop at the safe edge. */

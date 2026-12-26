@@ -43,6 +43,8 @@ it('paints only the active preview at the iOS host and preserves the view hierar
     $this->artisan('native:jump-client:patch-shell', $this->patchOptions)->assertSuccessful();
     $source = File::get($content);
     expect(substr_count($source, 'JumpPreviewStatusBar(rgb:'))->toBe(1)
+        ->and(substr_count($source, 'JumpHeaderPaint.fixedDark(nativeUIBridge.isActive ? nativeUIBridge.currentTree?.root : nil)'))->toBe(1)
+        ->and($source)->toContain('.preferredColorScheme(')
         ->and(substr_count($source, 'JumpPreviewLayer(tree: screen.tree)'))->toBe(1)
         ->and($source)->toContain('if nativeUIBridge.isActive, let root = nativeUIBridge.currentTree?.root')
         ->toContain('JumpHeaderPaint.rgb(in: root, dark: colorScheme == .dark)')
