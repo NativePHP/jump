@@ -306,3 +306,23 @@ it('rejects unsafe gesture data before rendering any screen', function (array $n
     'scroll view gesture' => [['type' => 'scroll_view', 'gestures' => ['long_press' => 'back']]],
     'control gesture' => [['type' => 'text', 'control' => ['id' => 1, 'kind' => 'input', 'limit' => 5, 'group' => str_repeat('a', 16)], 'gestures' => ['long_press' => 'back']]],
 ]);
+
+it('fits whole lines in a bound preview without resizing unrelated panels', function ($size) {
+    $panel = ['type' => 'column', 'attrs' => ['class' => 'bg-black p-4 rounded-xl h-36 items-start'], 'children' => [
+        ['type' => 'text', 'attrs' => ['class' => 'text-white font-bold h-[112]', 'text' => 'Sample'], 'bindings' => ['text' => 'body', 'size' => 'size', 'lines' => '3']],
+    ]];
+    $static = $panel;
+    unset($static['children'][0]['bindings']);
+    $this->preview['screens'][0]['tabs'] = [];
+    $this->preview['screens'][0]['nodes'] = [$panel, $static];
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s1', values: ['drafts' => ['body' => "First\nSecond\nThird\nFourth", 'size' => $size]]))->toArray(new CallbackRegistry);
+    [$preview, $ordinary] = $tree['children'];
+    $text = $preview['children'][0];
+    expect($text['props']['max_lines'] ?? null)->toBe(3)
+        ->and($text['props']['font_size'])->toBe((float) $size)
+        ->and($text['layout'])->not->toHaveKey('height')
+        ->and($preview['layout'])->not->toHaveKey('height')
+        ->and($preview['layout']['min_height'])->toBe(144.0)
+        ->and($ordinary['layout']['height'])->toBe(144.0)
+        ->and($ordinary['children'][0]['layout']['height'])->toBe(112.0);
+})->with([20, 32, 36, 64]);
