@@ -536,6 +536,18 @@ final class SuperNativeRenderer
                     throw new InvalidArgumentException('Invalid accessibility text.');
                 }
             }
+            if (isset($node['pager'])) {
+                $pager = $node['pager'];
+                $pages = $pager['pages'] ?? null;
+                if ($type !== 'column' || ! is_array($pages) || ! array_is_list($pages) || count($pages) < 2 || count($pages) > 10
+                    || ! is_array($children) || count($children) !== count($pages) || ! is_int($pager['page'] ?? null)
+                    || ! isset($pages[$pager['page']]) || ! is_bool($pager['horizontal'] ?? null)) {
+                    throw new InvalidArgumentException('Invalid preview pager.');
+                }
+                foreach ($pages as $target) {
+                    $this->checkDestination($target);
+                }
+            }
             if (isset($node['project_image'])) {
                 if ($type !== 'column' || $children !== [] || isset($node['control']) || isset($node['drawing'])
                     || ! is_string($node['project_image']) || ! preg_match('~^'.self::PROJECT_FILE.'$~D', $node['project_image'])) {
@@ -547,7 +559,7 @@ final class SuperNativeRenderer
                 if (! in_array($type, ['column', 'row'], true) || isset($node['project_image']) || isset($node['control']) || isset($node['drawing'])
                     || ! is_array($media) || count($media) !== 2 || ! is_int($media['id'] ?? null) || $media['id'] < 1 || $media['id'] > 10000
                     || ! is_string($media['operation'] ?? null)
-                    || ! preg_match('~^(?:pause|resume|stop|(?:audio|video)/'.self::PROJECT_FILE.')$~D', $media['operation'])) {
+                    || ! preg_match('~^(?:request-notifications|pause|resume|stop|(?:audio|video)/'.self::PROJECT_FILE.')$~D', $media['operation'])) {
                     throw new InvalidArgumentException('Invalid project playback.');
                 }
             }
@@ -934,6 +946,15 @@ final class SuperNativeRenderer
 
                 continue;
             }
+            if (isset($node['pager'])) {
+                $pager = $node['pager'];
+                $count = count($pager['pages']);
+                Collector::open('pager', $attrs + ['count' => $count, 'from' => 0, 'to' => $count - 1, 'page' => $pager['page'], 'horizontal' => $pager['horizontal'], 'report-on-settle' => true, 'on-page-change' => 'importedPage']);
+                $this->nodes($node['children'], false);
+                Collector::close();
+
+                continue;
+            }
             if (in_array($kind, self::CONTAINERS, true)) {
                 if ($kind === 'scroll_view' && ($input['horizontal'] ?? null) === true) {
                     $attrs['horizontal'] = true;
@@ -971,6 +992,9 @@ final class SuperNativeRenderer
             }
             if ($kind === 'text') {
                 $attrs['text'] = $this->displayText($input, 'text');
+                if (is_int($input['tracking'] ?? null) || is_float($input['tracking'] ?? null)) {
+                    $attrs['letter-spacing'] = max(-5, min(12, $input['tracking']));
+                }
                 if (isset($links['lines'])) {
                     $attrs['max-lines'] = min(20, max(1, (int) $links['lines']));
                 }
