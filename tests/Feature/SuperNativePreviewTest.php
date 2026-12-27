@@ -1,6 +1,7 @@
 <?php
 
 use App\Support\SuperNativeControls;
+use App\Support\SuperNativeDrafts;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -1943,4 +1944,25 @@ it('animates a full-screen reveal after a successful action only once', function
         ->assertNativeCalled('NativeUI.Transition.Set', fn ($params) => $params['type'] === 'scale_from_center');
     $preview->call('refreshLive')->tap('Update event')->assertSee('Deck')->tap('Update event');
     expect(array_column(array_column($preview->callsTo('NativeUI.Transition.Set'), 'params'), 'type'))->toBe(['scale_from_center', 'fade']);
+})->with(['ios', 'android']);
+
+it('loads imported rows on the initial relay without a revision header', function (string $platform) {
+    $data = jumpPreviewSnapshot();
+    $title = str_repeat('a', 16);
+    $body = str_repeat('b', 16);
+    $data['draft_scope'] = bin2hex(random_bytes(32));
+    $data['library'] = ['keys' => [$title, $body], 'title' => $title, 'body' => $body, 'rows' => [[$title => 'First', $body => 'One'], [$title => 'Second', $body => 'Two']]];
+    $card = &$data['screens'][0]['nodes'][1];
+    $card['preview'] = 'repeat';
+    $card['children'][0]['bindings'] = ['text' => $title];
+    foreach ([$title, $body] as $i => $key) {
+        $data['screens'][1]['nodes'][] = ['type' => 'text', 'attrs' => ['text' => 'Local'], 'control' => ['id' => $i + 1, 'kind' => 'input', 'type' => 'text', 'group' => $key, 'draft' => $key, 'initial' => '', 'limit' => 100, 'secure' => false, 'multiline' => false]];
+    }
+    Http::fake([
+        JUMP_PREVIEW_API.'/claim' => Http::response(['token' => str_repeat('f', 64), 'expires_at' => now()->addMinutes(20)->toIso8601String()]),
+        JUMP_PREVIEW_API.'/relay' => Http::response($data),
+        '*' => Http::response('', 404),
+    ]);
+    scanJumpPreview(str_repeat('c', 64), $platform)->assertSee('Second')->tap('Second');
+    expect(SuperNativeDrafts::restore($data)[$title])->toBe('Second');
 })->with(['ios', 'android']);

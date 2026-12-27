@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -26,11 +27,108 @@ final class SuperNativeControls
 
     private array $secure = [];
 
+    private array $drafts;
+
     public function __construct(array $screen, array $values = [])
     {
         $this->revision = substr(hash('sha256', serialize([$screen['path'], $screen['nodes']])), 0, 16);
         $this->collect($screen['nodes']);
         $this->values = $values[$this->revision] ?? [];
+        $this->drafts = $values['drafts'] ?? [];
+        foreach ($this->items as $c) {
+            if (! $this->eligible($c) || ! isset($this->drafts[$c['draft']])) {
+                continue;
+            }
+            $value = $this->drafts[$c['draft']];
+            if ($this->accepts($c, $value)) {
+                $this->values[$c['group']] = $c['kind'] === 'choice' ? $c['id'] : $value;
+            }
+        }
+    }
+
+    private function eligible(array $c): bool
+    {
+        return is_string($c['draft'] ?? null) && preg_match('/^[a-f0-9]{16}$/D', $c['draft']) && ! isset($this->secure[$c['group']]) && in_array($c['kind'], ['input', 'choice', 'select', 'slider', 'checkbox', 'toggle'], true);
+    }
+
+    private function accepts(array $c, mixed $value): bool
+    {
+        return match ($c['kind']) {
+            'input' => is_string($value) && mb_strlen($value) <= $c['limit'],
+            'choice' => is_string($value) && strlen($value) <= 192 && ($c['option'] ?? null) === $value,
+            'select' => in_array($value, $c['options'], true),
+            'slider' => self::number($value) && $value >= $c['min'] && $value <= $c['max'],
+            default => is_bool($value),
+        };
+    }
+
+    public function defaults(array $saved): array
+    {
+        $state = [];
+        foreach ($this->items as $c) {
+            if (! $this->eligible($c)) {
+                continue;
+            }
+            $key = $c['draft'];
+            if ($this->accepts($c, $saved[$key] ?? null)) {
+                $state[$key] = $saved[$key];
+            } elseif ($c['kind'] !== 'choice' || ! empty($c['selected'])) {
+                $v = $c['option'] ?? $c['initial'] ?? null;
+                if ($this->accepts($c, $v)) {
+                    $state[$key] ??= $v;
+                }
+            }
+        }
+
+        return $state;
+    }
+
+    public function change(int $id): array
+    {
+        $c = $this->items[$id] ?? null;
+        if (! $c || ! $this->eligible($c)) {
+            return [];
+        }
+        $value = $c['kind'] === 'choice' ? ($c['option'] ?? null) : $this->value($c);
+
+        return $this->accepts($c, $value) ? [$c['draft'] => $value] : [];
+    }
+
+    public function style(array $attrs, array $bindings): array
+    {
+        $get = fn ($key) => is_string($bindings[$key] ?? null) ? ($this->drafts[$bindings[$key]] ?? null) : null;
+        if (is_string($text = $get('text'))) {
+            unset($attrs['text_parts']);
+            if (isset($bindings['paragraph'])) {
+                $blocks = preg_split('/\R\s*\R/u', trim($text), 101);
+                $index = min(99, max(0, (int) $bindings['paragraph'] - 1));
+                $text = $blocks[$index] ?? ($index === 1 ? $blocks[0] : '');
+                $text = Str::limit($text, 80);
+            }
+            $attrs['text'] = $text;
+        }
+        $class = $attrs['class'] ?? '';
+        if (self::number($size = $get('size')) && $size >= 8 && $size <= 96) {
+            $class = preg_replace('~(?<!\S)(?:text-(?:xs|sm|base|lg|\d*xl|\[\d+\])|min-h-\[\d+\]|leading-\S+)(?!\S)~', '', $class).' text-['.round($size).']';
+        }
+        if (is_string($color = $get('color')) && preg_match('/^#[a-f0-9]{6}$/iD', $color)) {
+            $class = preg_replace('~(?<!\S)(?:dark:|ios:|android:)*text-(?:theme-|\[?#|white|black|[a-z]+-\d)\S*~', '', $class).' text-['.$color.']';
+        }
+        if (in_array($align = $get('align'), ['Left', 'Center', 'Right'], true)) {
+            $class = preg_replace('~(?<!\S)text-(?:left|center|right)(?!\S)~', '', $class).' text-'.strtolower($align);
+        }
+        $attrs['class'] = trim($class);
+
+        return $attrs;
+    }
+
+    public function face(array $bindings): ?string
+    {
+        $key = $bindings['font'] ?? null;
+
+        return match (is_string($key) ? ($this->drafts[$key] ?? null) : null) {
+            'Helvetica Neue' => 'HelveticaNeue-Bold','Avenir Next' => 'AvenirNext-Bold','Georgia' => 'Georgia-Bold','Baskerville' => 'Baskerville-Bold','Optima' => 'Optima-Bold','Chalkboard' => 'ChalkboardSE-Bold','System' => '',default => null,
+        };
     }
 
     private static function valid(bool $ok): void
