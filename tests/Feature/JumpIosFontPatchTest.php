@@ -18,7 +18,9 @@ it('routes only weighted preview tokens to the iOS cache before NativeUI caches 
     $options = ['--platform' => 'ios', '--build-path' => $this->build];
     $this->artisan('native:jump-client:patch-shell', $options)->assertSuccessful();
     $source = File::get($this->resolver);
-    expect($source)->toContain('if token.hasPrefix("snf1_") { return token }')
+    expect($source)->toContain('previewSystemFaces.contains(token), UIFont(name: token, size: 16)')
+        ->toContain('"Georgia-Bold"', '"Baskerville-Bold"', '"ChalkboardSE-Bold"')
+        ->toContain('if token.hasPrefix("snf1_") { return token }')
         ->toContain('return resolve("\(family)-\(face.suffix)")')
         ->toContain('requested ?? weightValue(weight)')
         ->toContain('let resolved = resolve(token)')

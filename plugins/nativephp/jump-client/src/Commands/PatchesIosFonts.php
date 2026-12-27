@@ -15,7 +15,21 @@ trait PatchesIosFonts
         }
 
         $src = file_get_contents($file);
+        // Imported font menus may select a built-in iOS face without a bundled file.
+        if (! str_contains($src, 'let previewSystemFaces')) {
+            $anchor = '        let token = aliases[token] ?? token';
+            if (substr_count($src, $anchor) !== 1) {
+                throw new RuntimeException('jump-client: NativeUI font resolver changed. Check the iOS system fonts.');
+            }
+            $src = str_replace($anchor, $anchor."\n".<<<'SWIFT'
+                    let previewSystemFaces = ["HelveticaNeue-Bold", "AvenirNext-Bold", "Georgia-Bold",
+                                              "Baskerville-Bold", "Optima-Bold", "ChalkboardSE-Bold"]
+                    if previewSystemFaces.contains(token), UIFont(name: token, size: 16) != nil { return token }
+            SWIFT, $src);
+        }
         if (str_contains($src, 'JumpPreviewFonts.shared.name(')) {
+            file_put_contents($file, $src);
+
             return;
         }
 

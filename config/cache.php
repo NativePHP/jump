@@ -47,6 +47,12 @@ return [
             'lock_table' => env('DB_CACHE_LOCK_TABLE'),
         ],
 
+        // Native shell updates clear framework/cache/data during extraction.
+        'preview_drafts' => [
+            'driver' => 'file',
+            'path' => storage_path('app/private/preview-drafts'),
+        ],
+
         'file' => [
             'driver' => 'file',
             'path' => storage_path('framework/cache/data'),
