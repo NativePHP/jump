@@ -283,6 +283,9 @@ final class SuperNativeRenderer
         }
         $renderer->gestures->begin($revision, $frame);
         $nodes = $screen['nodes'];
+        if (! $frame && empty($data['live']) && empty($data['auth']) && ! empty($data['library']) && isset($values['drafts']['library'])) {
+            $nodes = SuperNativeLibrary::expand($nodes, $values['drafts'], $data['library']);
+        }
         // Only the first root row can represent system chrome. Replace its
         // v1 fallback in place, outside both the scroll view and content box.
         if (isset($nodes[0]['top_bar'])) {
@@ -828,6 +831,10 @@ final class SuperNativeRenderer
                 $node = $this->controls->choice($node);
             }
             $input = $node['attrs'] ?? [];
+            $links = $kind === 'text' && is_array($node['bindings'] ?? null) ? $node['bindings'] : [];
+            if ($links) {
+                $input = $this->controls->style($input, $links);
+            }
             $class = $this->classes($input['class'] ?? '');
             // Full-height designs share the screen with their tabs.
             if ($root) {
@@ -931,7 +938,13 @@ final class SuperNativeRenderer
                     $attrs['scroll-anchor'] = 'bottom';
                 }
                 if ($kind === 'pressable') {
-                    $attrs['_press'] = $this->link($node['to'], $transition);
+                    $op = $node['preview'] ?? '';
+                    if (in_array($op, ['repeat', 'create', 'delete', 'record-video', 'photo-picker'], true)) {
+                        $index = (int) ($node['row_index'] ?? 0);
+                        $attrs['_press'] = "localPreview('{$this->controls->revision}', '$op', $index)";
+                    } else {
+                        $attrs['_press'] = $this->link($node['to'], $transition);
+                    }
                 }
                 Collector::open($kind, $attrs);
                 $children = $node['children'] ?? [];
@@ -952,6 +965,21 @@ final class SuperNativeRenderer
             }
             if ($kind === 'text') {
                 $attrs['text'] = $this->displayText($input, 'text');
+                if (isset($links['lines'])) {
+                    $attrs['max_lines'] = min(20, max(1, (int) $links['lines']));
+                }
+                if ($links && ($face = $this->controls->face($links)) !== null) {
+                    unset($attrs['font'],$input['font']);
+                    if ($face === '' && isset($links['size'])) {
+                        $attrs['font_weight'] = 7;
+                        if (System::platform() === 'ios') {
+                            $attrs['font'] = 'HelveticaNeue-Bold';
+                        }
+                    }
+                    if ($face !== '') {
+                        $attrs['font'] = $face;
+                    }
+                }
                 if (isset($input['font'])) {
                     $attrs['font'] = $input['font'];
                 }
@@ -1037,11 +1065,12 @@ final class SuperNativeRenderer
             Collector::leaf('image', ['src' => $logo, 'class' => 'w-[112] h-[24]', 'fit' => 'contain']);
             Collector::close();
         }
-        $this->actions($options['nested_actions'] ?? $options['actions'] ?? $bar['actions']);
+        $create = SuperNativeLibrary::destination($screen['nodes'], 'create');
+        $this->actions($options['nested_actions'] ?? $options['actions'] ?? $bar['actions'], create: $create);
         Collector::close();
     }
 
-    private function actions(array $actions, ?string $parentId = null): void
+    private function actions(array $actions, ?string $parentId = null, ?string $create = null): void
     {
         foreach ($actions as $index => $action) {
             $id = ($parentId ?? 'sn-action').'-'.$index;
@@ -1075,6 +1104,9 @@ final class SuperNativeRenderer
                     $props['_press'] = isset($action['items'])
                         ? $this->gestures->submenus->register($action)
                         : $this->link($action['to'], $action['transition'] ?? null);
+                }
+                if ($create && ($action['to'] ?? null) === $create && ($action['icon'] ?? null) === 'add' && ! isset($props['disabled'])) {
+                    $props['_press'] = "localPreview('{$this->controls->revision}', 'create', 0)";
                 }
                 Collector::leaf('top_bar_action', $props);
             }

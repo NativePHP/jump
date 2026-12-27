@@ -9,7 +9,9 @@ use App\NativeComponents\Concerns\HandlesSuperNativePhoto;
 use App\NativeComponents\Concerns\HasRequestButtons;
 use App\Support\JumpCode;
 use App\Support\SuperNativeControls;
+use App\Support\SuperNativeDrafts;
 use App\Support\SuperNativeGestures;
+use App\Support\SuperNativeLibrary;
 use App\Support\SuperNativeLive;
 use App\Support\SuperNativeMotion;
 use App\Support\SuperNativeRenderer;
@@ -31,6 +33,7 @@ use Native\Mobile\Events\App\AppForegrounded;
 use Native\Mobile\Events\Motion\ShakeDetected;
 use Native\Mobile\Events\Scanner\CodeScanned;
 use Native\Mobile\Events\Scanner\ScannerCancelled;
+use Native\Mobile\Facades\Camera;
 use Native\Mobile\Facades\Device;
 use Native\Mobile\Facades\Dialog;
 use NativePHP\JumpClient\Facades\JumpClient;
@@ -62,6 +65,8 @@ final class SuperNativePreview extends NativeComponent
     private ?array $snapshot = null;
 
     private array $previewValues = [];
+
+    private array $drafts = [];
 
     private ?SuperNativeGestures $gestures = null;
 
@@ -514,6 +519,7 @@ final class SuperNativePreview extends NativeComponent
 
                 return;
             }
+            $initialSnapshot = $this->snapshot === null;
             $previousTag = $this->etag;
             SuperNativeRenderer::validate($data);
             $this->acceptAuth($data);
@@ -522,8 +528,9 @@ final class SuperNativePreview extends NativeComponent
             $this->snapshot = $data;
             $this->unchanged = 0;
             $this->etag = self::revision($response);
-            if ($previousTag !== $this->etag) {
+            if ($initialSnapshot || $previousTag !== $this->etag) {
                 $this->previewValues = [];
+                $this->drafts = SuperNativeDrafts::restore($data);
             }
             $this->missed = 0;
             $this->message = null;
@@ -825,6 +832,51 @@ final class SuperNativePreview extends NativeComponent
         $this->writeError = null;
     }
 
+    public function localPreview(string $revision, string $operation, int $index): void
+    {
+        if (! $this->snapshot || ! empty($this->snapshot['live']) || ! empty($this->snapshot['auth'])
+            || $this->expires <= time() || $this->updating || $this->liveOpen || $this->readError || $this->commentTarget
+            || ! ($page = $this->currentScreen()) || (new SuperNativeControls($page))->revision !== $revision
+            || ! ($to = SuperNativeLibrary::destination($page['nodes'], $operation))
+            || ! in_array($to, array_column($this->snapshot['screens'], 'path'), true)) {
+            return;
+        }
+        if ($operation === 'photo-picker') {
+            $this->previewLocalPhoto();
+
+            return;
+        }
+        if ($operation === 'record-video') {
+            $path = $this->current;
+            try {
+                Camera::recordVideo()->maxDuration(30)
+                    ->videoRecorded(function ($event) use ($to, $path) {
+                        if ($this->current === $path && ! empty($event->path)) {
+                            $this->go($to);
+                        }
+                    })
+                    ->videoCancelled(function () {
+                        $this->message = 'Recording cancelled.';
+                    })
+                    ->permissionDenied(function () {
+                        $this->message = 'Camera unavailable. Check camera and microphone access.';
+                    });
+            } catch (Throwable) {
+                $this->message = 'Video capture is unavailable on this device.';
+            }
+
+            return;
+        }
+        if (! SuperNativeLibrary::select($this->drafts, $operation, $index)) {
+            $this->message = 'No available item. This preview holds up to 20 items.';
+
+            return;
+        }
+        $this->previewValues = [];
+        SuperNativeDrafts::save($this->snapshot, $this->drafts);
+        $this->go($to);
+    }
+
     public function pressPreview(string $revision, int $id): void
     {
         $this->updatePreviewControl($revision, $id, null, true);
@@ -951,9 +1003,14 @@ final class SuperNativePreview extends NativeComponent
             $this->liveOpen || $this->readError || $this->commentTarget || ! ($page = $this->currentScreen())) {
             return;
         }
-        $controls = new SuperNativeControls($page, $this->previewValues);
+        $controls = new SuperNativeControls($page, $this->previewValues + ['drafts' => $this->drafts]);
         if (($values = $controls->update($revision, $id, $value, $tap)) !== null) {
             $this->previewValues[$revision] = $values;
+            if ($this->drafts && ($change = $controls->change($id))) {
+                $this->drafts = $change + $this->drafts;
+                SuperNativeLibrary::sync($this->drafts);
+                SuperNativeDrafts::save($this->snapshot, $this->drafts);
+            }
             if (count($this->previewValues) > 30) {
                 array_shift($this->previewValues);
             }
@@ -1276,6 +1333,7 @@ final class SuperNativePreview extends NativeComponent
         $this->navigationRead = null;
         $this->stopPreviewAudio();
         $this->previewValues = [];
+        $this->drafts = [];
         $this->gestures = null;
         $this->toolsOpen = false;
         $this->notifiedEdit = null;
@@ -1381,7 +1439,7 @@ final class SuperNativePreview extends NativeComponent
             'toolsOpen' => $this->toolsOpen,
             ...$this->authView(),
             'photoPath' => $this->photoPath, 'photoBusy' => $this->photoBusy(),
-            'data' => $this->snapshot, 'path' => $this->current, 'previewValues' => $this->previewValues,
+            'data' => $this->snapshot, 'path' => $this->current, 'previewValues' => $this->previewValues + ['drafts' => $this->drafts],
             'previewGestures' => $this->gestures ??= new SuperNativeGestures,
             'updating' => $this->updating, 'screenName' => $this->screenName(), 'sendingComment' => $this->sendingComment,
             'showEditProgress' => $this->updating && ! $this->editProgressHidden && ! $this->commentTarget
