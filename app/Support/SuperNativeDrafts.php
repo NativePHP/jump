@@ -22,7 +22,7 @@ final class SuperNativeDrafts
             return [];
         }
         try {
-            $raw = Cache::store('file')->get($key);
+            $raw = Cache::store('preview_drafts')->get($key) ?? Cache::store('file')->get($key);
             $saved = is_string($raw) ? json_decode(Crypt::decryptString($raw), true, 8) : [];
         } catch (\Throwable) {
             $saved = [];
@@ -52,7 +52,9 @@ final class SuperNativeDrafts
         }
         SuperNativeLibrary::sync($drafts);
         try {
-            Cache::store('file')->put($key, Crypt::encryptString(json_encode($drafts, JSON_THROW_ON_ERROR)), now()->addDays(30));
+            if (Cache::store('preview_drafts')->put($key, Crypt::encryptString(json_encode($drafts, JSON_THROW_ON_ERROR)), now()->addDays(30))) {
+                Cache::store('file')->forget($key);
+            }
         } catch (\Throwable) {
             // An unavailable device cache should leave the in-session editor usable.
         }

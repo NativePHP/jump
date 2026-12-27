@@ -275,6 +275,14 @@ final class SuperNativeControls
     {
         $c = $node['control'];
         $on = $this->picked($c);
+        // A swatch's paint is its value. Only move the selection ring.
+        if (is_string($c['option'] ?? null) && preg_match('/^#[a-f0-9]{6}$/iD', $c['option'])) {
+            if ($on) {
+                $node['attrs']['class'] = trim(($node['attrs']['class'] ?? '').' border-2 border-theme-primary');
+            }
+
+            return $node;
+        }
         $pair = $this->examples[$c['group']];
         if ($on !== ($c['selected'] ?? false) && isset($pair[(int) $on])) {
             $node = self::paint($node, $pair[(int) $on]);
