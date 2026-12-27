@@ -326,3 +326,19 @@ it('fits whole lines in a bound preview without resizing unrelated panels', func
         ->and($ordinary['layout']['height'])->toBe(144.0)
         ->and($ordinary['children'][0]['layout']['height'])->toBe(112.0);
 })->with([20, 32, 36, 64]);
+
+it('renders captured pagers using native page callbacks and rejects unbound destinations', function () {
+    $node = [
+        'type' => 'column',
+        'pager' => ['pages' => ['/s1', '/s2'], 'page' => 0, 'horizontal' => true],
+        'children' => [['type' => 'column'], ['type' => 'column']],
+    ];
+    $this->preview['screens'][0]['nodes'] = [$node];
+    SuperNativeRenderer::validate($this->preview);
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s1'))->toArray(new CallbackRegistry);
+    $pager = $tree['children'][0]['children'][0];
+    expect($pager['type'])->toBe('pager')->and($pager['props']['count'])->toBe(2)
+        ->and($pager['props']['on_page_change'])->toBeInt();
+    $this->preview['screens'][0]['nodes'][0]['pager']['pages'][1] = '/missing';
+    expect(fn () => SuperNativeRenderer::validate($this->preview))->toThrow(InvalidArgumentException::class);
+});

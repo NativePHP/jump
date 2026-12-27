@@ -19,6 +19,7 @@ use Native\Mobile\Support\AsyncTaskTransport;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 use NativePHP\JumpClient\Facades\JumpClient;
+use NativePHP\LocalNotifications\Facades\LocalNotifications;
 use NativePHP\MediaPlayer\Facades\MediaPlayer;
 
 const JUMP_PREVIEW_API = 'https://app.supernative.app/jump';
@@ -1296,7 +1297,7 @@ it('plays library files on tap only and stops preview audio before leaving', fun
     $snapshot = jumpPreviewSnapshot();
     $file = '12345678-1234-1234-1234-123456789abc/1234567890abcdef';
     $url = 'https://app.supernative.app/a/12345678-1234-1234-1234-123456789abc?v=1234567890abcdef';
-    foreach (['audio/'.$file, 'pause', 'resume', 'stop', 'video/'.$file] as $index => $operation) {
+    foreach (['audio/'.$file, 'pause', 'resume', 'stop', 'video/'.$file, 'request-notifications'] as $index => $operation) {
         $snapshot['screens'][0]['nodes'][] = [
             'type' => 'column',
             'project_media' => ['id' => $index + 1, 'operation' => $operation],
@@ -1308,13 +1309,14 @@ it('plays library files on tap only and stops preview audio before leaving', fun
     MediaPlayer::shouldReceive('pause')->once();
     MediaPlayer::shouldReceive('resume')->once();
     MediaPlayer::shouldReceive('stop')->twice();
+    LocalNotifications::shouldReceive('requestPermission')->once();
     MediaPlayer::shouldReceive('present')->once()->with($url)->andReturn(true);
     $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
     $preview->call('pressMedia', str_repeat('0', 16), 1)->tap('preview-2')->tap('preview-4');
     MediaPlayer::shouldNotHaveReceived('play');
     MediaPlayer::shouldNotHaveReceived('stop');
     $preview->tap('preview-1')->tap('preview-2')->tap('preview-3')->tap('preview-4')
-        ->tap('preview-5')->tap('preview-1')->call('leavePreview');
+        ->tap('preview-5')->call('pressMedia', str_repeat('0', 16), 6)->tap('preview-6')->tap('preview-1')->call('leavePreview');
 })->with(['ios', 'android']);
 
 it('dispatches native tap gestures from the same button and follows edits after a poll', function (string $platform) {
@@ -1965,4 +1967,18 @@ it('loads imported rows on the initial relay without a revision header', functio
     ]);
     scanJumpPreview(str_repeat('c', 64), $platform)->assertSee('Second')->tap('Second');
     expect(SuperNativeDrafts::restore($data)[$title])->toBe('Second');
+})->with(['ios', 'android']);
+
+it('navigates captured pager states only for a new valid page', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['screens'][0]['nodes'][] = [
+        'type' => 'column',
+        'pager' => ['pages' => ['/s1', '/s2'], 'page' => 0, 'horizontal' => true],
+        'children' => [['type' => 'column'], ['type' => 'column']],
+    ];
+    liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform)
+        ->call('importedPage', -1)->assertSee('Upcoming events')
+        ->call('importedPage', 0)->assertSee('Upcoming events')
+        ->call('importedPage', 1)->assertSee('Morning swim')
+        ->call('importedPage', 0)->assertSee('Morning swim');
 })->with(['ios', 'android']);

@@ -37,6 +37,7 @@ use Native\Mobile\Facades\Camera;
 use Native\Mobile\Facades\Device;
 use Native\Mobile\Facades\Dialog;
 use NativePHP\JumpClient\Facades\JumpClient;
+use NativePHP\LocalNotifications\Facades\LocalNotifications;
 use NativePHP\MediaPlayer\Facades\MediaPlayer;
 use Throwable;
 
@@ -608,6 +609,25 @@ final class SuperNativePreview extends NativeComponent
         $this->gestures?->scrolling->change($revision, $id);
     }
 
+    public function importedPage(int $index): void
+    {
+        if (! $this->snapshot || $this->frame || ($this->snapshot['live'] ?? false)) {
+            return;
+        }
+        $pending = $this->currentScreen()['nodes'] ?? [];
+        while ($node = array_pop($pending)) {
+            if (isset($node['pager'])) {
+                $pager = $node['pager'];
+                if (($pager['pages'][$pager['page']] ?? null) === $this->current && $index !== $pager['page'] && isset($pager['pages'][$index])) {
+                    $this->go($pager['pages'][$index]);
+                }
+
+                return;
+            }
+            array_push($pending, ...($node['children'] ?? []));
+        }
+    }
+
     public function go(string $destination, ?string $transition = null): void
     {
         if (! $this->snapshot || time() >= $this->expires) {
@@ -939,6 +959,15 @@ final class SuperNativePreview extends NativeComponent
         }
         $operation = (new SuperNativeControls($page))->media($revision, $id);
         if (! $operation) {
+            return;
+        }
+        if ($operation === 'request-notifications') {
+            try {
+                LocalNotifications::requestPermission();
+            } catch (Throwable) {
+                Dialog::toast('Notifications are unavailable on this device.');
+            }
+
             return;
         }
         if ($operation === 'pause' || $operation === 'resume' || $operation === 'stop') {
