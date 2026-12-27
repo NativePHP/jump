@@ -836,6 +836,12 @@ final class SuperNativeRenderer
                 $input = $this->controls->style($input, $links);
             }
             $class = $this->classes($input['class'] ?? '');
+            // A bound sample and its dedicated container must fit whole native lines.
+            $sample = $kind === 'column' && count($node['children'] ?? []) === 1
+                ? $node['children'][0] : $node;
+            if (($sample['type'] ?? null) === 'text' && isset($sample['bindings']['lines'])) {
+                $class = preg_replace('~(?<!\S)((?:(?:ios|android|dark):)*)h-(\d+(?:\.\d+)?|\[\d+\])(?!\S)~', '$1min-h-$2', $class);
+            }
             // Full-height designs share the screen with their tabs.
             if ($root) {
                 $class = preg_replace('/(?<!\S)h-full(?!\S)/', 'flex-1', $class);
@@ -966,7 +972,7 @@ final class SuperNativeRenderer
             if ($kind === 'text') {
                 $attrs['text'] = $this->displayText($input, 'text');
                 if (isset($links['lines'])) {
-                    $attrs['max_lines'] = min(20, max(1, (int) $links['lines']));
+                    $attrs['max-lines'] = min(20, max(1, (int) $links['lines']));
                 }
                 if ($links && ($face = $this->controls->face($links)) !== null) {
                     unset($attrs['font'],$input['font']);
