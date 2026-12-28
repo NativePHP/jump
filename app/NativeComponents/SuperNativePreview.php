@@ -38,6 +38,7 @@ use Native\Mobile\Facades\Camera;
 use Native\Mobile\Facades\Device;
 use Native\Mobile\Facades\Dialog;
 use Native\Mobile\Facades\System;
+use Native\Mobile\UI\Theme;
 use NativePHP\JumpClient\Facades\JumpClient;
 use NativePHP\LocalNotifications\Facades\LocalNotifications;
 use NativePHP\MediaPlayer\Facades\MediaPlayer;
@@ -66,6 +67,8 @@ final class SuperNativePreview extends NativeComponent
     private ?string $etag = null;
 
     private ?array $snapshot = null;
+
+    private array $nativePalette = [];
 
     private array $previewValues = [];
 
@@ -524,11 +527,13 @@ final class SuperNativePreview extends NativeComponent
             }
             $initialSnapshot = $this->snapshot === null;
             $previousTag = $this->etag;
-            SuperNativeRenderer::validate($data);
+            $colors = SuperNativeRenderer::validate($data);
             $this->acceptAuth($data);
             $this->updating = false;
             $this->gestures?->scrolling->behindSheet();
             $this->snapshot = $data;
+            $imported = empty($data['live']) && empty($data['auth']) && array_column($data['screens'], 'native_frames');
+            $this->applyNativePalette($imported ? $colors : []);
             $this->unchanged = 0;
             $this->etag = self::revision($response);
             if ($initialSnapshot || $previousTag !== $this->etag) {
@@ -1399,9 +1404,26 @@ final class SuperNativePreview extends NativeComponent
         $this->history = [];
     }
 
+    // Native fields and ghost buttons read the platform theme. Leave Jump's
+    // PHP tokens intact so every preview starts from the original shell.
+    private function applyNativePalette(array $colors): void
+    {
+        if ($colors === $this->nativePalette || ! function_exists('nativephp_call')) {
+            return;
+        }
+
+        $theme = Theme::all();
+        foreach (['light', 'dark'] as $mode) {
+            $theme[$mode] = array_replace($theme[$mode] ?? [], $colors[$mode] ?? []);
+        }
+        nativephp_call('NativeUI.Theme.Set', json_encode($theme, JSON_THROW_ON_ERROR));
+        $this->nativePalette = $colors;
+    }
+
     /** With no specific failure, show the normal end-of-session reconnect instructions. */
     private function endPreview(?string $message = null): void
     {
+        $this->applyNativePalette([]);
         $this->clearAccountContent();
         $this->resetAuthForm();
         $this->lastSimulatorVisit = null;
