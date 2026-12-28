@@ -152,7 +152,7 @@ final class SuperNativeRenderer
         $renderer = new self($data, $frame);
         $screen = $frame?->screen ?? $renderer->screens[$path] ?? [];
         $top = isset($screen['nodes'][0]['top_bar']);
-        $chrome = $top || self::usesNativeTabs($data, $screen['tabs'] ?? []);
+        $chrome = ($top && ! self::pinnedSearch($screen['nodes'][0]['top_bar'])) || self::usesNativeTabs($data, $screen['tabs'] ?? []);
         $viewport = $screen['nodes'][$top ? 1 : 0] ?? [];
         $paint = [];
         if (in_array($viewport['type'] ?? null, ['scroll_view', 'column'], true)) {
@@ -837,6 +837,9 @@ final class SuperNativeRenderer
             $value = (string) ($value ?? ($filled ? $text : ''));
         } elseif ($type === 'select') {
             $attrs['options'] = $c['options'];
+        } elseif ($type === 'toggle' && $node['type'] === 'row') {
+            // Native switches paint their own track and need room for the iOS thumb.
+            $attrs['class'] = System::platform() === 'ios' ? 'w-[68] h-[34]' : 'w-[52] h-[32]';
         } elseif ($type === 'slider') {
             // The v1 fallback is just a painted four-point track.
             $attrs['class'] = 'w-full h-11';
@@ -1070,8 +1073,12 @@ final class SuperNativeRenderer
                         $attrs['_press'] = $this->accountForm ? $this->accountForm->press($node['to']) : $this->link($node['to'], $transition);
                     }
                 }
-                Collector::open($kind, $attrs);
                 $children = $node['children'] ?? [];
+                if ($kind === 'row' && count($children) === 1 && ! empty($children[0]['control']['multiline'])
+                    && preg_match('/(?:^| )min-h-/', $class)) {
+                    $attrs['class'] = preg_replace('/\bitems-center\b/', 'items-start', $attrs['class']);
+                }
+                Collector::open($kind, $attrs);
                 // In a row flex-1 fills width only. Give a framed editor the
                 // available height so blank space also accepts focus and taps.
                 if ($kind === 'row' && preg_match('/(?:^|\s)h-(?:[1-9]\d*|\[\d+(?:px)?\])(?:\s|$)/', $class)) {
@@ -1153,8 +1160,59 @@ final class SuperNativeRenderer
                     $attrs['size'] = min(160, max(1, $input['size']));
                 }
             }
+            if ($kind === 'text' && ! $links && isset($input['emphasis']) && ! isset($input['text_parts'])
+                && self::emphasizedText($attrs, $input['emphasis'])) {
+                continue;
+            }
             Collector::leaf($kind, $attrs);
         }
+    }
+
+    /** Preserve the complete literal text even when a style range is invalid. */
+    private static function emphasizedText(array $attrs, mixed $ranges): bool
+    {
+        if (! is_array($ranges) || ! $ranges || count($ranges) > 24) {
+            return false;
+        }
+        $text = $attrs['text'];
+        $end = 0;
+        $runs = [];
+        foreach ($ranges as $range) {
+            if (! is_array($range) || ! array_is_list($range) || count($range) !== 3
+                || ! is_int($range[0]) || ! is_int($range[1]) || $range[0] < $end
+                || $range[1] < 1 || $range[0] + $range[1] > mb_strlen($text)
+                || ! in_array($range[2], ['medium', 'semibold', 'bold', 'extrabold'], true)) {
+                return false;
+            }
+            [$offset, $length, $weight] = $range;
+            if ($offset > $end) {
+                $runs[] = ['text' => mb_substr($text, $end, $offset - $end)];
+            }
+            $runs[] = ['text' => mb_substr($text, $offset, $length), 'class' => 'font-'.$weight];
+            $end = $offset + $length;
+        }
+        if ($end < mb_strlen($text)) {
+            $runs[] = ['text' => mb_substr($text, $end)];
+        }
+        unset($attrs['text']);
+        Collector::open('text', $attrs);
+        foreach ($runs as $run) {
+            Collector::leaf('text', $run);
+        }
+        Collector::close();
+
+        return true;
+    }
+
+    private static function pinnedSearch(array $bar): bool
+    {
+        $options = $bar['options'] ?? [];
+
+        return isset($options['search-placeholder']) && ($options['scroll-behavior'] ?? '') === 'pinned'
+            && $bar['display_mode'] === 'large' && ! $bar['back'] && ! $bar['actions']
+            && empty($options['nested_actions']) && empty($options['actions']) && empty($bar['subtitle'])
+            && ! isset($options['logo']) && ! isset($options['project_logo']) && ! isset($options['background-color'])
+            && empty($options['custom']) && empty($options['automatic']);
     }
 
     private function topBar(array $bar, array $data, bool $canGoBack, array $screen): void
@@ -1191,6 +1249,23 @@ final class SuperNativeRenderer
         }
         if (($options['automatic'] ?? false) === true) {
             $attrs['display-mode'] = 'automatic';
+        }
+        // Pinned search-only bars do not need a second navigation row.
+        // Keep collapsible, menu and detail bars on the OS navigation stack.
+        if (self::pinnedSearch($bar)) {
+            Collector::open('column', ['class' => $this->classes('w-full px-4 pt-1 pb-3 gap-3 bg-theme-background')]);
+            Collector::leaf('text', ['text' => $attrs['title'], 'font' => $bar['font'] ?? null, 'class' => $this->classes('text-[34] font-bold text-theme-on-surface')]);
+            Collector::open('row', ['class' => $this->classes('w-full h-11 items-center gap-2 px-3 rounded-xl border border-theme-outline bg-theme-surface')]);
+            Collector::leaf('icon', ['name' => 'search', 'ios' => 'magnifyingglass', 'android' => 'search', 'size' => 20, 'class' => $this->classes('text-theme-on-surface-variant')]);
+            Collector::leaf('bare_text_input', [
+                'placeholder' => $attrs['search-placeholder'], 'value' => $this->search, 'max-length' => 200,
+                'class' => $this->classes('flex-1 text-[17] text-theme-on-surface'),
+                '_change' => "searchPreview('{$this->controls->revision}')",
+            ]);
+            Collector::close();
+            Collector::close();
+
+            return;
         }
         if (isset($attrs['search-placeholder'])) {
             $attrs['search-on-query'] = "searchPreview('{$this->controls->revision}')";

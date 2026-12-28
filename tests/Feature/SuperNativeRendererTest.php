@@ -416,3 +416,34 @@ it('uses available whitespace for iOS plain targets without touching Android or 
         ->and($ios[1]['layout']['margin'])->toEqual([-4, 0, -12, 0])
         ->and($render('android')[0]['layout']['margin'] ?? null)->toBeNull();
 });
+
+it('keeps pinned search inside the safe area and renders an editable field', function () {
+    $this->preview['screens'][0]['nodes'] = [[
+        'type' => 'row', 'top_bar' => [
+            'title' => 'Search', 'display_mode' => 'large', 'actions' => [], 'back' => false,
+            'options' => ['scroll-behavior' => 'pinned', 'search-placeholder' => 'Find people'],
+        ],
+    ]];
+    SuperNativeRenderer::validate($this->preview);
+    expect(SuperNativeRenderer::shell($this->preview, '/s1')['class'])->toContain('safe-area');
+    $roots = Collector::captureRoots(fn () => SuperNativeRenderer::render($this->preview, '/s1'));
+    $header = $roots[0]->toArray(new CallbackRegistry);
+    expect($header['children'][1]['children'][1]['type'])->toBe('bare_text_input');
+});
+
+it('keeps emphasis within a single wrapping label and ignores unsafe style ranges', function () {
+    $render = function ($ranges) {
+        $this->preview['screens'][0]['nodes'] = [[
+            'type' => 'text', 'attrs' => ['text' => 'Zoë replied', 'emphasis' => $ranges],
+        ]];
+        SuperNativeRenderer::validate($this->preview);
+        $roots = Collector::captureRoots(fn () => SuperNativeRenderer::render($this->preview, '/s1'));
+
+        return $roots[0]->toArray(new CallbackRegistry)['children'][0];
+    };
+    $text = $render([[0, 3, 'bold']]);
+    expect($text['children'][0]['props']['text'])->toBe('Zoë')
+        ->and($text['children'][1]['props']['text'])->toBe(' replied')
+        ->and($render([[0, 333, 'bold']])['props']['text'])->toBe('Zoë replied')
+        ->and($render([[0, 3, 'bold bg-black']])['props']['text'])->toBe('Zoë replied');
+});
