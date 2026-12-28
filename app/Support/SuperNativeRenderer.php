@@ -280,12 +280,20 @@ final class SuperNativeRenderer
         }
         $screen = $frame?->screen ?? $renderer->screens[$path] ?? throw new InvalidArgumentException('Missing preview screen.');
         $renderer->checkScreen($screen);
+        $renderer->menuRow = $values['menuRow'] ?? null;
+        $renderer->confirmDelete = $values['confirmDelete'] ?? false;
+        $renderer->tick = (int) ($values['previewTick'] ?? 0);
         $renderer->controls = new SuperNativeControls($screen, $values);
         $renderer->gestures = $gestures ?? new SuperNativeGestures;
         if (! $frame && empty($data['live']) && empty($data['auth']) && isset($screen['native_frames'][System::platform()])) {
             Collector::attachElement(ImportedElement::frame($screen['native_frames'][System::platform()], $screen['nodes'], $renderer->controls, $renderer->screens, $path, ImportedTheme::resolve($renderer->colors, $data['nativeTheme'] ?? null), $values['imported'] ?? [], System::platform()));
 
             return;
+        }
+        if (!$frame && empty($data['live']) && empty($data['auth']) && isset($data['appearance'])) {
+            $renderer->plugins = $values['plugins'] ?? [];
+            $renderer->plugins['playing'] ??= !in_array('play', ImportedPlugins::actions($screen['nodes']), true);
+            $screen['nodes'] = ImportedPlugins::decorate($screen['nodes'], $renderer->plugins);
         }
         $revision = $renderer->controls->revision;
         if (isset($screen['nodes'][0]['top_bar']['options']['search-placeholder'])) {
@@ -836,6 +844,11 @@ final class SuperNativeRenderer
         return $transition === null ? "go('{$to}')" : "go('{$to}', '{$transition}')";
     }
 
+    private ?int $menuRow = null;
+    private bool $confirmDelete = false;
+    private array $plugins = [];
+    private int $tick = 0;
+
     private function nodes(array $nodes, bool $root = true, bool $backdrop = false, ?SharedValue $drag = null, array $rowAttrs = []): void
     {
         foreach ($nodes as $index => $node) {
@@ -843,6 +856,20 @@ final class SuperNativeRenderer
                 continue;
             }
             $kind = $node['type'];
+            if ($kind === 'record_menu') {
+                $row = $node['index'];
+                $actions = $this->menuRow !== $row ? ['menu' => '•••'] : ($this->confirmDelete
+                    ? ['remove' => 'Confirm delete', 'menu' => 'Cancel']
+                    : ['repeat' => 'Edit', 'duplicate' => 'Duplicate', 'confirm' => 'Delete', 'menu' => 'Close']);
+                Collector::open('column', ['class' => 'items-center']);
+                foreach ($actions as $operation => $label) {
+                    Collector::open('pressable', ['class' => 'p-3 min-h-11 min-w-11', 'a11y-label' => $label === '•••' ? 'More options' : $label, '_press' => "localPreview('{$this->controls->revision}', '$operation', $row)"]);
+                    Collector::leaf('text', ['text' => $label, 'class' => 'text-theme-primary font-semibold']);
+                    Collector::close();
+                }
+                Collector::close();
+                continue;
+            }
             $transition = $node['transition'] ?? null;
             if (isset($node['row_actions']) || isset($node['tap_menu'])) {
                 $items = array_merge($node['row_actions'] ?? [], $node['tap_menu'] ?? []);
@@ -863,7 +890,28 @@ final class SuperNativeRenderer
             $input = $node['attrs'] ?? [];
             $links = $kind === 'text' && is_array($node['bindings'] ?? null) ? $node['bindings'] : [];
             if ($links) {
-                $input = $this->controls->style($input, $links);
+                if ($this->controls->bound($links, 'visible') === false) {
+                    continue;
+                }
+                $input = $this->controls->style($input, $links, $this->tick, $this->plugins);
+                if (in_array($links['adapter'] ?? null, ['camera-surface', 'video-surface', 'unsupported'], true)) {
+                    $input['text'] = match ($links['adapter']) {
+                        'camera-surface' => (($this->plugins['rear'] ?? false) ? 'Rear' : 'Front').' camera · simulation only',
+                        'video-surface' => 'Video preview · simulation only',
+                        default => 'Requires a custom build',
+                    };
+                    unset($input['text_parts']);
+                }
+            }
+            if ($kind === 'column') {
+                foreach ($node['children'] ?? [] as $child) {
+                    $position = $this->controls->bound($child['bindings'] ?? [], 'position');
+                    if (in_array($position, ['Top', 'Center', 'Bottom'], true)) {
+                        $input['class'] = preg_replace('/\bjustify-(start|center|end)\b/', '', $input['class'] ?? '').' justify-'.match ($position) {
+                            'Top' => 'start', 'Center' => 'center', default => 'end',
+                        };
+                    }
+                }
             }
             $class = $this->classes($input['class'] ?? '');
             // A bound sample and its dedicated container must fit whole native lines.
@@ -984,7 +1032,9 @@ final class SuperNativeRenderer
                 }
                 if ($kind === 'pressable') {
                     $op = $node['preview'] ?? '';
-                    if (in_array($op, ['repeat', 'create', 'delete', 'record-video', 'photo-picker'], true)) {
+                    if (isset($node['pluginIndex'])) {
+                        $attrs['_press'] = "pluginPreview('{$this->controls->revision}', {$node['pluginIndex']})";
+                    } elseif (in_array($op, ['repeat', 'create', 'delete', 'record-video', 'photo-picker'], true)) {
                         $index = (int) ($node['row_index'] ?? 0);
                         $attrs['_press'] = "localPreview('{$this->controls->revision}', '$op', $index)";
                     } else {
@@ -1105,6 +1155,14 @@ final class SuperNativeRenderer
         }
         if (isset($attrs['search-placeholder'])) {
             $attrs['search-on-query'] = "searchPreview('{$this->controls->revision}')";
+        }
+        if (in_array($data['appearance'] ?? null, ['dark', 'light'], true)) {
+            $dark = $data['appearance'] === 'dark';
+            $attrs['background-color'] = $this->colors[$data['appearance']]['background'] ?? ($dark ? '#111111' : '#FFFFFF');
+            // A single-palette import may use a dark background in both modes.
+            $rgb = sscanf(substr($attrs['background-color'], 1, 6), '%02x%02x%02x');
+            $linear = array_map(static fn ($v) => $v <= 10 ? $v / 3294.6 : (($v / 255 + .055) / 1.055) ** 2.4, $rgb);
+            $attrs['text-color'] = .2126 * $linear[0] + .7152 * $linear[1] + .0722 * $linear[2] > .179 ? '#000000' : '#FFFFFF';
         }
         Collector::open('top_bar', $attrs);
         $logo = isset($options['project_logo']) ? 'https://app.supernative.app/jump/assets/'.$options['project_logo'] : ($options['logo'] ?? null);

@@ -27,6 +27,15 @@ final class SuperNativeDrafts
         } catch (\Throwable) {
             $saved = [];
         }
+        // Model definitions live outside the page LRU. Never load a screen just to initialize its state.
+        foreach ($data['models'] ?? [] as $group) {
+            $nodes = [];
+            foreach ($group as $control) {
+                SuperNativeControls::check($control);
+                $nodes[] = ['control' => $control];
+            }
+            $data['screens'][] = ['path' => '', 'nodes' => $nodes];
+        }
         $result = [];
         foreach ($data['screens'] as $screen) {
             $controls = new SuperNativeControls($screen);

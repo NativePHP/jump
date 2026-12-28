@@ -1,5 +1,15 @@
 {{-- Preview controls float above the canvas and never reserve space in the app's navigation bar. --}}
 <column class="{{ $needsAuth || $readError ? 'w-full' : 'absolute left-3 right-3 bottom-3' }} py-2 gap-1 bg-theme-surface border border-theme-outline rounded-2xl shadow-lg">
+    @if(isset($data['appearance']))
+        <row class="w-full items-center justify-around">
+            @foreach(['system', 'light', 'dark'] as $mode)
+                @php($changeMode = "previewAppearance('$mode')")
+                <pressable :_press="$changeMode" class="p-3">
+                    <text class="text-theme-on-surface">{{ ucfirst($mode) }}</text>
+                </pressable>
+            @endforeach
+        </row>
+    @endif
     <row class="w-full items-center gap-2 px-3">
         @if ($canGoBack && ! ($nativeBar['back'] ?? false))
             @php($backAction = ($data['live'] ?? false) ? $buttons->bind('go', 'back') : "go('back')")

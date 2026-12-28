@@ -2086,3 +2086,45 @@ it('bounds the page cache and invalidates edited destinations', function () {
         ->and($fresh['screens'][1]['deferred'])->toBeTrue();
     expect(fn () => $cache->install($fresh, '/s2', $snapshot['screens'][1]))->toThrow(InvalidArgumentException::class);
 });
+
+it('uses local model definitions before the editor loads without exposing them in live previews', function () {
+    $key = str_repeat('a', 16);
+    $data = ['draft_scope' => bin2hex(random_bytes(32)), 'screens' => [],
+        'models' => [[['id' => 1, 'kind' => 'input', 'type' => 'text', 'group' => $key, 'draft' => $key, 'initial' => 'Sample', 'limit' => 100, 'secure' => false, 'multiline' => false]]]];
+    expect(SuperNativeDrafts::restore($data))->toBe([$key => 'Sample'])
+        ->and(SuperNativeDrafts::restore(['live' => true] + $data))->toBe([])
+        ->and(SuperNativeDrafts::restore(['auth' => true] + $data))->toBe([]);
+});
+
+it('updates value labels and timed text from shared local properties', function () {
+    $controls = new SuperNativeControls(['path' => '/s1', 'nodes' => []], ['drafts' => [
+        'size' => 48, 'style' => 'Pop', 'body' => 'One two three four five six seven eight nine ten', 'speed' => 60,
+    ]]);
+    expect($controls->style(['text' => '[value] pt'], ['value' => 'size'])['text'])->toBe('48 pt')
+        ->and($controls->style([], ['text' => 'body', 'animation' => 'style'], 1)['text'])->toBe('two')
+        ->and($controls->style([], ['adapter' => 'scrolling-text', 'text' => 'body', 'scroll' => 'speed'], 1)['text'])->toStartWith('three four');
+});
+
+it('lets the preview switch native appearance without changing the source palette', function (string $platform) {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['appearance'] = 'dark';
+    $preview = liveJumpPreview(null, frames: Http::response($snapshot), platform: $platform);
+    foreach (['Light', 'Dark', 'System'] as $mode) {
+        $preview->emitNative(ShakeDetected::class)->assertSee($mode)->tap($mode)->assertDontSee('Comment');
+        expect((new ReflectionProperty($preview->instance(), 'appearanceOverride'))->getValue($preview->instance()))->toBe(strtolower($mode));
+    }
+})->with(['ios', 'android']);
+
+it('isolates simulated playback and restores the exact removed row', function () {
+    $buttons = fn ($op) => ['type' => 'pressable', 'preview' => $op, 'children' => []];
+    $nodes = [$buttons('play'), ['type' => 'row', 'children' => [
+        ['type' => 'text', 'attrs' => ['text' => 'Caption']], $buttons('hide-row'),
+    ]], $buttons('external-code')];
+    expect(\App\Support\ImportedPlugins::actions($nodes))->toBe(['play', 'hide-row']);
+    $view = \App\Support\ImportedPlugins::decorate($nodes, ['playing' => true, 'hidden' => [1 => true]]);
+    expect($view[0]['children'][0]['attrs']['text'])->toBe('Pause')
+        ->and($view[1]['children'])->toHaveCount(1)
+        ->and($view[1]['children'][0]['pluginIndex'])->toBe(1)
+        ->and($view[1]['children'][0]['children'][0]['attrs']['text'])->toBe('Undo removal')
+        ->and(\App\Support\ImportedPlugins::decorate($nodes, [])[1]['children'][0]['attrs']['text'])->toBe('Caption');
+});
