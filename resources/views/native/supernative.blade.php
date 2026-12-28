@@ -1,3 +1,6 @@
+@if (! $needsAuth && ! $loadingScreen && ! $readError && ! $toolsOpen && ! $reconnecting && ! $showEditProgress && ! $commentTarget && ! $liveOpen && ! $frame && \App\Support\SuperNativeRenderer::standaloneStack($data, $path))
+    @php(\App\Support\SuperNativeRenderer::render($data, $path, null, $canGoBack, $previewValues ?? [], $previewGestures ?? null))
+@else
 @php($shell = \App\Support\SuperNativeRenderer::shell($needsAuth || $readError ? null : $data, $path, $frame))
 <column class="{{ $shell['class'] }}" ref="{{ $shell['ref'] }}">
     @if ($needsAuth && $data)
@@ -241,3 +244,4 @@
         </bottom-sheet>
     @endif
 </column>
+@endif
