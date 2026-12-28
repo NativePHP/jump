@@ -2039,3 +2039,50 @@ test('imported native controls use the project palette until the preview ends', 
     expect(\Native\Mobile\UI\Theme::all())->toBe($shell);
     $preview->firePoll('refreshPreview')->assertNativeCalled('NativeUI.Theme.Set', fn ($p) => $p === $shell);
 })->with(['ios', 'android']);
+
+it('prefetches a deferred destination once and uses the cache on return', function (string $platform) {
+    $bridge = Native::fakeBridge()->respondTo('AsyncTask.Dispatch', ['success' => true]);
+    AsyncTask::clearFake();
+    $frame = jumpPreviewSnapshot();
+    $frame['paged'] = true;
+    $frame['screens'][0]['revision'] = hash('sha256', 'list');
+    $frame['screens'][1]['revision'] = hash('sha256', 'detail');
+    $detail = $frame['screens'][1];
+    $frame['screens'][1]['nodes'] = [];
+    $frame['screens'][1]['deferred'] = true;
+    $tag = '"'.str_repeat('e', 64).'"';
+    Http::fake([
+        JUMP_PREVIEW_API.'/claim' => Http::response(['token' => str_repeat('f', 64), 'expires_at' => now()->addMinutes(20)->toIso8601String()]),
+        JUMP_PREVIEW_API.'/relay' => fn (Request $request) => $request->hasHeader('X-Jump-Page', '/s2')
+            ? Http::response($detail)
+            : Http::response($frame, 200, ['ETag' => $tag]),
+        '*' => Http::response('', 404),
+    ]);
+    $preview = scanJumpPreview(str_repeat('c', 64), $platform)->assertSee('Upcoming events');
+    $id = $bridge->callsTo('AsyncTask.Dispatch')[0]['params']['id'];
+    $result = AsyncTaskRunner::invoke(unserialize(AsyncTaskTransport::readPayload($id)));
+    $preview->tap('View event')->assertElement('column', fn ($node) => ($node['props']['ref'] ?? '') === 'live-skeleton')
+        ->emitNative(AsyncTaskFinished::class, ['id' => $id, 'result' => $result])
+        ->assertSee('Morning swim')->tap('Return to list')->assertSee('Upcoming events')
+        ->tap('View event')->assertSee('Morning swim');
+    expect($bridge->callsTo('AsyncTask.Dispatch'))->toHaveCount(1);
+    Http::assertSent(fn (Request $request) => $request->hasHeader('X-Jump-Page', '/s2') && $request->hasHeader('If-Match', $tag));
+})->with(['ios', 'android']);
+
+it('bounds the page cache and invalidates edited destinations', function () {
+    $cache = new App\Support\SuperNativePages;
+    $index = jumpPreviewSnapshot();
+    $index['screens'] = array_map(fn ($i) => ['path' => '/s'.$i, 'name' => 'Page', 'nodes' => [], 'tabs' => [], 'revision' => hash('sha256', (string) $i)], range(1, 12));
+    $snapshot = $cache->merge($index, null);
+    $cache->trim($snapshot, '/s1', '/s2');
+    expect(array_column($snapshot['screens'], 'deferred'))->toHaveCount(4);
+    foreach ($index['screens'] as &$page) {
+        $page['deferred'] = true;
+    }
+    unset($page);
+    $index['screens'][1]['revision'] = hash('sha256', 'updated');
+    $fresh = $cache->merge($index, $snapshot);
+    expect(isset($fresh['screens'][0]['deferred']))->toBeFalse()
+        ->and($fresh['screens'][1]['deferred'])->toBeTrue();
+    expect(fn () => $cache->install($fresh, '/s2', $snapshot['screens'][1]))->toThrow(InvalidArgumentException::class);
+});

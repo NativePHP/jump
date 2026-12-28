@@ -67,7 +67,7 @@ final class SuperNativeRenderer
         $this->sample = ! ($data['live'] ?? false);
         $screens = $data['screens'] ?? null;
         if (($data['version'] ?? null) !== 1 || (array_key_exists('live', $data) && ! is_bool($data['live']))
-            || ! is_array($screens) || ! array_is_list($screens) || count($screens) > 30) {
+            || ! is_array($screens) || ! array_is_list($screens)) {
             throw new InvalidArgumentException('Unsupported preview.');
         }
         self::text($data['name'] ?? '', 100);
