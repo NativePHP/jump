@@ -1,4 +1,6 @@
+@if (!$profilePicker)
 <text class="text-xl font-bold text-theme-on-surface">{{ $editing['action']['label'] }}</text>
+@endif
 @if ($writeError && !$buttons->busy())
     <text class="text-sm text-theme-destructive">{{ $writeError }}</text>
 @endif

@@ -58,6 +58,8 @@ final class SuperNativeRenderer
     /** @var array<string, true> */
     private array $fonts = [];
 
+    private ?SuperNativeAccountForm $accountForm = null;
+
     private ?string $portraitPath = null;
 
     private bool $sample;
@@ -272,6 +274,26 @@ final class SuperNativeRenderer
     }
 
     /** Append to the current Blade render, preserving the shell's callback registry. */
+    public static function renderAccount(array $data, string $mode, int $generation, RequestButtons $buttons): bool
+    {
+        $form = SuperNativeAccountForm::resolve($data, $mode, $generation, $buttons);
+        if (! $form) {
+            return false;
+        }
+        $renderer = new self($data);
+        $renderer->accountForm = $form;
+        $screen = $renderer->screens[$data['auth'][$mode]];
+        $renderer->checkScreen($screen);
+        $renderer->controls = new SuperNativeControls($screen);
+        $renderer->gestures = new SuperNativeGestures;
+        $renderer->gestures->begin($renderer->controls->revision, null);
+        Collector::open('column', ['class' => $renderer->classes('w-full flex-1 bg-theme-background'), 'native-key' => "account-$mode-$generation"]);
+        $renderer->nodes($screen['nodes']);
+        Collector::close();
+
+        return true;
+    }
+
     public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true, array $values = [], ?SuperNativeGestures $gestures = null): void
     {
         $renderer = new self($data, $frame);
@@ -954,6 +976,13 @@ final class SuperNativeRenderer
 
                 continue;
             }
+            if ($control && $this->accountForm) {
+                $attrs['class'] = preg_replace('/^opacity-60\s*/', '', $attrs['class']);
+                $attrs['placeholder'] = $this->displayText($input, 'text');
+                Collector::leaf('bare_text_input', $this->accountForm->input($control['id']) + $attrs);
+
+                continue;
+            }
             if ($control) {
                 if ($control['kind'] === 'read') {
                     $input['text'] = $this->controls->label($control);
@@ -1038,7 +1067,7 @@ final class SuperNativeRenderer
                         $index = (int) ($node['row_index'] ?? 0);
                         $attrs['_press'] = "localPreview('{$this->controls->revision}', '$op', $index)";
                     } else {
-                        $attrs['_press'] = $this->link($node['to'], $transition);
+                        $attrs['_press'] = $this->accountForm ? $this->accountForm->press($node['to']) : $this->link($node['to'], $transition);
                     }
                 }
                 Collector::open($kind, $attrs);
@@ -1093,7 +1122,7 @@ final class SuperNativeRenderer
                 }
             } elseif ($kind === 'image') {
                 if (isset($node['to'])) {
-                    $attrs['_press'] = $this->link($node['to'], $transition);
+                    $attrs['_press'] = $this->accountForm ? $this->accountForm->press($node['to']) : $this->link($node['to'], $transition);
                 }
                 $image = [
                     'src' => $input['src'] === 'jump:portrait' ? $this->portraitPath : $input['src'],

@@ -127,6 +127,24 @@
         </bottom-sheet>
     @endif
     @if (($data['live'] ?? false) && ! $needsAuth)
+        @php($profilePicker = ($editing['action']['method'] ?? null) === 'PHOTO' && empty($editing['action']['photo_message']))
+        @if ($liveOpen && $profilePicker)
+            <column class="w-full px-5 pt-3 pb-5 gap-3 bg-theme-background">
+                <row class="w-full items-center justify-between">
+                    <text class="flex-1 font-semibold text-theme-on-surface">Change profile photo</text>
+                    @if (!$buttons->busy())
+                        <pressable @press="closeLive" class="min-h-11 px-3 justify-center">
+                            <text class="text-theme-primary">{{ $writeBlocked ? 'Close' : 'Cancel' }}</text>
+                        </pressable>
+                    @endif
+                </row>
+                @if ($updating)
+                    <text class="text-theme-on-surface-variant">Updating this screen…</text>
+                @else
+                    @include('native.supernative-photo')
+                @endif
+            </column>
+        @else
         <bottom-sheet :visible="$liveOpen" title="Live data" :permanent="$buttons->busy()" @dismiss="closeLive" detents="large">
             @if ($liveOpen)
                 <scroll-view class="w-full h-full">
@@ -242,6 +260,7 @@
                 </scroll-view>
             @endif
         </bottom-sheet>
+        @endif
     @endif
 </column>
 @endif
