@@ -94,7 +94,14 @@ final class SuperNativeControls
         return $this->accepts($c, $value) ? [$c['draft'] => $value] : [];
     }
 
-    public function style(array $attrs, array $bindings): array
+    public function bound(array $bindings, string $name): mixed
+    {
+        $key = $bindings[$name] ?? null;
+
+        return is_string($key) ? ($this->drafts[$key] ?? null) : null;
+    }
+
+    public function style(array $attrs, array $bindings, int $tick = 0, array $plugins = []): array
     {
         $get = fn ($key) => is_string($bindings[$key] ?? null) ? ($this->drafts[$bindings[$key]] ?? null) : null;
         if (is_string($text = $get('text'))) {
@@ -116,6 +123,40 @@ final class SuperNativeControls
         }
         if (in_array($align = $get('align'), ['Left', 'Center', 'Right'], true)) {
             $class = preg_replace('~(?<!\S)text-(?:left|center|right)(?!\S)~', '', $class).' text-'.strtolower($align);
+        }
+        if (self::number($value = $get('value'))) {
+            $attrs['text'] = str_replace('[value]', (string) $value, $attrs['text'] ?? '[value]');
+        }
+        if (is_bool($plate = $get('plate'))) {
+            $class = preg_replace('~(?<!\S)bg-\S+~', '', $class).($plate ? ' bg-black/80' : '');
+        }
+        if (in_array($animation = $get('animation'), ['Pop', 'Karaoke'], true)) {
+            $words = preg_split('/\s+/u', trim($attrs['text'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            if ($words) {
+                $i = $tick % count($words);
+                $attrs['text'] = $animation === 'Pop' ? $words[$i] : implode(' ', array_slice($words, 0, $i + 1));
+                unset($attrs['text_parts']);
+            }
+        }
+        if (($bindings['adapter'] ?? null) === 'scrolling-text') {
+            $words = preg_split('/\s+/u', trim($attrs['text'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            $speed = $get('scroll');
+            $elapsed = $plugins['elapsed'] ?? $tick;
+            $delay = in_array($get('countdown'), ['3 s', '5 s', '10 s'], true) ? (int) $get('countdown') : 0;
+            if (!($plugins['playing'] ?? true) && !$elapsed) {
+                $delay = 0;
+            }
+            $tick = max(0, $elapsed - (int) ceil($delay / 2));
+            $offset = (int) ($tick * (self::number($speed) ? max(0, min(300, $speed)) : 60) / 30);
+            $attrs['text'] = implode(' ', array_slice($words, min($offset, max(0, count($words) - 8)), 28));
+        }
+        if (isset($bindings['mirror']) && (($get('mirror') === true) !== ($plugins['mirror'] ?? false))) {
+            preg_match_all('/\X/u', $attrs['text'] ?? '', $parts);
+            $attrs['text'] = implode('', array_reverse($parts[0]));
+            unset($attrs['text_parts']);
+        }
+        if (isset($delay) && $elapsed * 2 < $delay) {
+            $attrs['text'] = (string) ($delay - $elapsed * 2);
         }
         $attrs['class'] = trim($class);
 

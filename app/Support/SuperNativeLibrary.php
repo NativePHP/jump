@@ -55,6 +55,9 @@ final class SuperNativeLibrary
         if ($action === 'create' && count($lib['rows']) < 20) {
             $lib['rows'][] = $lib['blank'];
             $lib['selected'] = array_key_last($lib['rows']);
+        } elseif ($action === 'duplicate' && isset($lib['rows'][$index]) && count($lib['rows']) < 20) {
+            $lib['rows'][] = $lib['rows'][$index];
+            $lib['selected'] = array_key_last($lib['rows']);
         } elseif ($action === 'delete' && isset($lib['selected'])) {
             array_splice($lib['rows'], $lib['selected'], 1);
             $lib['selected'] = array_key_first($lib['rows']);
@@ -84,7 +87,12 @@ final class SuperNativeLibrary
                     $copy = $node;
                     $copy['row_index'] = $index;
                     self::fill($copy, $row, $spec);
-                    $out[] = $copy;
+                    if (self::extractMenu($copy)) {
+                        $copy['attrs']['class'] = 'flex-1 '.str_replace('w-full', '', $copy['attrs']['class'] ?? '');
+                        $out[] = ['type' => 'row', 'attrs' => ['class' => 'w-full items-center'], 'children' => [$copy, ['type' => 'record_menu', 'index' => $index]]];
+                    } else {
+                        $out[] = $copy;
+                    }
                 }
 
                 continue;
@@ -96,6 +104,21 @@ final class SuperNativeLibrary
         }
 
         return $out;
+    }
+
+    private static function extractMenu(array &$node): bool
+    {
+        foreach ($node['children'] ?? [] as $i => $child) {
+            if ($child['type'] === 'icon' && in_array($child['attrs']['name'] ?? '', ['more_horiz', 'more_vert'], true)) {
+                array_splice($node['children'], $i, 1);
+                return true;
+            }
+            if (self::extractMenu($node['children'][$i])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function fill(array &$node, array $row, array $spec): void
