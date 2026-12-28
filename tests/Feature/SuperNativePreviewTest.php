@@ -2128,3 +2128,27 @@ it('isolates simulated playback and restores the exact removed row', function ()
         ->and($view[1]['children'][0]['children'][0]['attrs']['text'])->toBe('Undo removal')
         ->and(\App\Support\ImportedPlugins::decorate($nodes, [])[1]['children'][0]['attrs']['text'])->toBe('Caption');
 });
+
+it('fills the whole framed multiline editor and keeps typed text in the local preview', function (string $platform) {
+    $data = jumpPreviewSnapshot();
+    $data['draft_scope'] = bin2hex(random_bytes(32));
+    $key = str_repeat('a', 16);
+    $field = ['type' => 'text', 'attrs' => ['text' => '', 'class' => 'opacity-60 flex-1 text-theme-on-surface'],
+        'control' => ['kind' => 'input', 'id' => 20, 'draft' => $key, 'group' => $key, 'initial' => '', 'limit' => 2000, 'multiline' => true]];
+    $data['screens'][0]['nodes'][] = ['type' => 'row', 'attrs' => ['class' => 'w-full p-3 h-44 items-center'], 'children' => [$field]];
+    $data['screens'][0]['nodes'][] = ['type' => 'text', 'attrs' => ['text' => 'Sample'], 'bindings' => ['text' => $key]];
+    $preview = liveJumpPreview(null, frames: Http::response($data), platform: $platform);
+    $preview->assertElement('bare_text_input', fn ($n) => ($n['props']['fills_height'] ?? false))
+        ->input('preview-20', "First line\nSecond line")->assertSee('Second line');
+    expect(SuperNativeDrafts::restore($data)[$key])->toBe("First line\nSecond line");
+})->with(['ios','android']);
+
+it('keeps record actions beside the tap target inside each spaced card', function () {
+    $node = ['type' => 'pressable', 'preview' => 'repeat', 'attrs' => ['class' => 'w-full p-4 bg-theme-surface rounded-[20] items-stretch'],
+        'children' => [['type' => 'icon', 'attrs' => ['name' => 'more_horiz']]]];
+    $cards = \App\Support\SuperNativeLibrary::expand([$node], ['library' => ['rows' => [[], []]]], []);
+    expect($cards[0]['attrs']['class'])->toContain('bg-theme-surface', 'rounded-[20]', 'mb-3')
+        ->and($cards[1]['attrs']['class'])->not->toContain('mb-3')
+        ->and(array_column($cards[0]['children'], 'type'))->toBe(['pressable', 'record_menu'])
+        ->and($cards[0]['children'][0]['children'])->toBe([]);
+});
