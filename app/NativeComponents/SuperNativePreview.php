@@ -8,6 +8,7 @@ use App\NativeComponents\Concerns\HandlesSuperNativeAuth;
 use App\NativeComponents\Concerns\HandlesSuperNativePhoto;
 use App\NativeComponents\Concerns\HasRequestButtons;
 use App\Support\ImportedElement;
+use App\Support\ImportedTheme;
 use App\Support\JumpCode;
 use App\Support\SuperNativeControls;
 use App\Support\SuperNativeDrafts;
@@ -69,6 +70,8 @@ final class SuperNativePreview extends NativeComponent
     private ?array $snapshot = null;
 
     private array $nativePalette = [];
+
+    private int $paletteBootPasses = 0;
 
     private array $previewValues = [];
 
@@ -354,6 +357,7 @@ final class SuperNativePreview extends NativeComponent
     public function resumePreview(): void
     {
         $this->backgrounded = false;
+        $this->paletteBootPasses = 0;
         $this->unchanged = 0;
         if (! $this->missed) {
             $this->nextRelay = 0;
@@ -426,6 +430,12 @@ final class SuperNativePreview extends NativeComponent
     #[Poll(2000)]
     public function refreshPreview(): void
     {
+        // The first poll spins up another PHP worker on Android. Both boot
+        // paths can publish the shell palette after the preview mounted.
+        if (! $this->backgrounded && $this->paletteBootPasses < 2 && $this->nativePalette !== []) {
+            $this->paletteBootPasses++;
+            $this->applyNativePalette($this->nativePalette, true);
+        }
         if ($this->token === null || $this->sendingComment || $this->backgrounded) {
             return;
         }
@@ -533,7 +543,7 @@ final class SuperNativePreview extends NativeComponent
             $this->gestures?->scrolling->behindSheet();
             $this->snapshot = $data;
             $imported = empty($data['live']) && empty($data['auth']) && array_column($data['screens'], 'native_frames');
-            $this->applyNativePalette($imported ? $colors : []);
+            $this->applyNativePalette($imported ? ImportedTheme::resolve($colors, $data['nativeTheme'] ?? null) : []);
             $this->unchanged = 0;
             $this->etag = self::revision($response);
             if ($initialSnapshot || $previousTag !== $this->etag) {
@@ -617,6 +627,11 @@ final class SuperNativePreview extends NativeComponent
     }
 
     /** Local preview only. Resolve the current frame again before accepting an event. */
+    public function unsupportedImportedAction(): void
+    {
+        Dialog::toast('This action is not connected in the imported preview.');
+    }
+
     public function changeImported(string $scope, int $id, mixed $value = null): void
     {
         if (! $this->snapshot || $this->expires <= time() || $this->frame || ! empty($this->snapshot['live']) || ! empty($this->snapshot['auth']) || $this->updating || $this->readError || $this->liveOpen || $this->commentTarget) {
@@ -627,7 +642,32 @@ final class SuperNativePreview extends NativeComponent
             return;
         }
         $state = $this->previewValues['imported'][$scope] ?? [];
-        $this->previewValues['imported'][$scope] = ImportedElement::update($tree, $state, $id, $value);
+        $next = ImportedElement::update($tree, $state, $id, $value);
+        $this->previewValues['imported'][$scope] = $next;
+        if (! isset($next['intent']) || ($next['sequence'] ?? null) === ($state['sequence'] ?? null)) {
+            return;
+        }
+        $message = match ($next['intent']) {
+            'save' => 'A plan is required to save this sample. No record was written.',
+            'purchase' => 'Review a store subscription here. No purchase or renewal will start.',
+            'restore' => 'Restore checks the signed-in store account. Store access is disabled in this preview.',
+            'camera' => 'Camera capture requires a connected device action. Choose from library to explore sample photos.',
+            'share' => 'This would share the selected proof with the recipient. Nothing has been sent.',
+            'export' => 'This would generate a PDF from the current record. No document has been sent.',
+            'remove' => 'This action removes a line and recalculates the total. The captured invoice is read-only.',
+            'checkout' => 'This would open checkout. No payment link was created and no card was charged.',
+            'connect' => 'This would start account linking. No provider credentials are requested in preview.',
+            'dashboard' => 'This would open the connected account dashboard. No external account was accessed.',
+            'privacy' => 'This link needs a verified privacy policy URL.',
+            'terms' => 'This link needs a verified terms URL.',
+            'delete-account' => 'Account deletion requires identity verification. No account can be deleted from preview.',
+            default => null,
+        };
+        if ($message !== null) {
+            Dialog::alert('Preview only', $message, ['Close'])->show();
+        } elseif (in_array($next['intent'], ['refresh', 'sync'], true)) {
+            Dialog::toast('Reloaded the saved preview. No server was contacted.');
+        }
     }
 
     public function importedPage(int $index): void
@@ -1406,16 +1446,18 @@ final class SuperNativePreview extends NativeComponent
 
     // Native fields and ghost buttons read the platform theme. Leave Jump's
     // PHP tokens intact so every preview starts from the original shell.
-    private function applyNativePalette(array $colors): void
+    private function applyNativePalette(array $colors, bool $force = false): void
     {
-        if ($colors === $this->nativePalette || ! function_exists('nativephp_call')) {
+        if ((! $force && $colors === $this->nativePalette) || ! function_exists('nativephp_call')) {
             return;
         }
 
         $theme = Theme::all();
+        $theme += ['font-family' => 'System'];
         foreach (['light', 'dark'] as $mode) {
             $theme[$mode] = array_replace($theme[$mode] ?? [], $colors[$mode] ?? []);
         }
+        $theme = array_replace($theme, array_diff_key($colors, ['light' => true, 'dark' => true]));
         nativephp_call('NativeUI.Theme.Set', json_encode($theme, JSON_THROW_ON_ERROR));
         $this->nativePalette = $colors;
     }
