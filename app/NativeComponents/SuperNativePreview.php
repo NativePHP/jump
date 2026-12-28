@@ -16,6 +16,7 @@ use App\Support\SuperNativeGestures;
 use App\Support\SuperNativeLibrary;
 use App\Support\SuperNativeLive;
 use App\Support\SuperNativeMotion;
+use App\Support\SuperNativePages;
 use App\Support\SuperNativeRenderer;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
@@ -68,6 +69,11 @@ final class SuperNativePreview extends NativeComponent
     private ?string $etag = null;
 
     private ?array $snapshot = null;
+    private ?SuperNativePages $pages = null;
+    private ?string $pageRequest = null;
+    private ?string $pageRead = null;
+    private ?string $prefetched = null;
+    private int $pageDeadline = 0;
 
     private array $nativePalette = [];
 
@@ -342,6 +348,10 @@ final class SuperNativePreview extends NativeComponent
 
         $outgoing = $this->currentScreen();
         $this->current = $target;
+        if ($this->pages) {
+            $this->readError = null;
+            $this->ensurePage();
+        }
         $this->editResult = null;
 
         return [$outgoing, $this->frame, $back, $transition];
@@ -427,6 +437,78 @@ final class SuperNativePreview extends NativeComponent
             : $this->dataChanged && ! $this->readError;
     }
 
+    private function ensurePage(): void
+    {
+        if (! $this->pages || ! $this->snapshot || ! $this->token || ! $this->etag || ! $this->current
+            || $this->backgrounded || $this->updating || $this->expires <= time()) {
+            return;
+        }
+        $this->pages->trim($this->snapshot, $this->current, $this->history ? end($this->history) : null);
+        $current = $this->currentScreen();
+        $missing = isset($current['deferred']);
+        if (! $missing && ($this->pageRequest || $this->prefetched === $this->current)) {
+            return;
+        }
+        $path = $missing ? $this->current : SuperNativePages::next($current, $this->snapshot['screens']);
+        if (! $path || $this->pageRequest === $path) {
+            return;
+        }
+        if (! $missing) {
+            $this->prefetched = $this->current;
+        }
+        $this->pageRequest = $path;
+        $this->pageDeadline = time() + 15;
+        $id = $this->pageRead = (string) Str::uuid();
+        $token = $this->token;
+        $etag = $this->etag;
+        $read = static function () use ($token, $etag, $path): array {
+            $response = self::request($token)->withHeaders(['X-Jump-Pages' => '1', 'X-Jump-Page' => $path, 'If-Match' => $etag])->get(self::BASE.'/relay');
+            return [$response->status(), $response->ok() ? $response->body() : ''];
+        };
+        try {
+            $this->async($read)->timeout(12)
+                ->finished(fn (array $result) => $this->finishPage($id, ...$result))
+                ->failed(fn () => $this->finishPage($id, 0))->start();
+        } catch (Throwable) {
+            $this->finishPage($id, 0);
+        }
+    }
+
+    private function finishPage(string $id, int $status, string $body = ''): void
+    {
+        if ($this->pageRead !== $id || ! $this->pages || ! $this->snapshot) {
+            return;
+        }
+        $path = $this->pageRequest;
+        $this->pageRead = $this->pageRequest = null;
+        if ($this->expires <= time() || in_array($status, [401, 403, 410], true)) {
+            $this->endPreview();
+            return;
+        }
+        if ($status === 412) {
+            $this->etag = null;
+            $this->nextRelay = 0;
+            return;
+        }
+        if ($status === 200 && strlen($body) <= self::LIMIT) {
+            try {
+                $this->snapshot = $this->pages->install($this->snapshot, $path, json_decode($body, true, 128, JSON_THROW_ON_ERROR));
+                if ($this->current === $path) {
+                    $this->readError = null;
+                    $this->ensurePage();
+                } else {
+                    $this->pages->trim($this->snapshot, $this->current, $this->history ? end($this->history) : null);
+                }
+                return;
+            } catch (Throwable) {
+                // Never display partially validated markup.
+            }
+        }
+        if ($this->current === $path) {
+            $this->readError = 'Could not load this screen. Try again.';
+        }
+    }
+
     #[Poll(2000)]
     public function refreshPreview(): void
     {
@@ -444,6 +526,9 @@ final class SuperNativePreview extends NativeComponent
 
             return;
         }
+        if ($this->pageRead && time() >= $this->pageDeadline) {
+            $this->finishPage($this->pageRead, 0);
+        }
         if ($this->navigationRead !== null) {
             // Native callbacks may be discarded while another route covers Jump.
             if (time() >= $this->navigationDeadline) {
@@ -457,7 +542,7 @@ final class SuperNativePreview extends NativeComponent
         }
         $this->nextRelay = 0;
         try {
-            $request = $this->previewRead();
+            $request = $this->previewRead()->withHeaders(['X-Jump-Pages' => '1']);
             if ($this->etag !== null) {
                 $request->withHeaders(['If-None-Match' => $this->etag]);
             }
@@ -519,7 +604,7 @@ final class SuperNativePreview extends NativeComponent
             if (! $response->ok()) {
                 $this->endPreview(match ($response->status()) {
                     401, 403, 404, 410 => null,
-                    422 => 'This design cannot be previewed yet. Try a project with 1–30 finished screens.',
+                    422 => 'This design cannot be previewed yet. Check the screen size and supported controls.',
                     default => 'SuperNative could not load this preview. Try again with a new code.',
                 });
 
@@ -541,11 +626,22 @@ final class SuperNativePreview extends NativeComponent
             $this->acceptAuth($data);
             $this->updating = false;
             $this->gestures?->scrolling->behindSheet();
+            $this->pageRead = $this->pageRequest = $this->prefetched = null;
+            if (($data['paged'] ?? false) === true && empty($data['live']) && empty($data['auth'])) {
+                $this->pages ??= new SuperNativePages;
+                $data = $this->pages->merge($data, $this->snapshot);
+                $this->readError = null;
+            } else {
+                $this->pages = null;
+            }
             $this->snapshot = $data;
-            $imported = empty($data['live']) && empty($data['auth']) && array_column($data['screens'], 'native_frames');
+            $imported = empty($data['live']) && empty($data['auth']) && (isset($data['nativeTheme']) || array_column($data['screens'], 'native_frames'));
             $this->applyNativePalette($imported ? ImportedTheme::resolve($colors, $data['nativeTheme'] ?? null) : []);
             $this->unchanged = 0;
             $this->etag = self::revision($response);
+            if ($this->pages && ! $this->etag) {
+                throw new \InvalidArgumentException('Missing page revision.');
+            }
             if ($initialSnapshot || $previousTag !== $this->etag) {
                 $this->previewValues = [];
                 $this->drafts = SuperNativeDrafts::restore($data);
@@ -571,6 +667,7 @@ final class SuperNativePreview extends NativeComponent
                 $this->receiveEditResult($response);
             }
             $this->history = array_values(array_intersect($this->history, $paths));
+            $this->ensurePage();
             $refreshData = $this->liveReadDue($response);
             if ($this->checkingAccess) {
                 // A protected API denied access but the grant is still signed
@@ -745,6 +842,10 @@ final class SuperNativePreview extends NativeComponent
             $this->liveFailures = 0;
             $this->editResult = null;
             $this->updating = false;
+            if ($this->pages) {
+                $this->readError = null;
+                $this->ensurePage();
+            }
             if ($this->snapshot['live'] ?? false) {
                 $this->loadLive(true);
             }
@@ -899,6 +1000,12 @@ final class SuperNativePreview extends NativeComponent
 
     public function refreshLive(): void
     {
+        if ($this->pages) {
+            $this->readError = null;
+            $this->ensurePage();
+
+            return;
+        }
         if (! $this->updating && ! $this->editing && ! $this->commentTarget && ! $this->logoutTarget) {
             $this->closeLive();
             $this->loadLive();
@@ -1421,6 +1528,8 @@ final class SuperNativePreview extends NativeComponent
 
     private function clearAccountContent(): void
     {
+        $this->pages = null;
+        $this->pageRequest = $this->pageRead = $this->prefetched = null;
         $this->dataVersion = null;
         $this->dataChanged = false;
         $this->nextRelay = $this->retryLiveAt = $this->liveFailures = $this->unchanged = $this->missed = 0;
@@ -1547,7 +1656,7 @@ final class SuperNativePreview extends NativeComponent
 
         return view($this->snapshot === null ? 'native.supernative-status' : 'native.supernative', [
             'connecting' => $this->token !== null,
-            'loadingScreen' => $this->navigationRead !== null,
+            'loadingScreen' => $this->navigationRead !== null || ($this->pages && !$this->readError && isset($this->currentScreen()['deferred'])),
             'nativeBar' => $bar,
             'toolsOpen' => $this->toolsOpen,
             ...$this->authView(),

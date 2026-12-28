@@ -191,17 +191,18 @@ it('rejects invalid elements on any screen before accepting an update', function
     'bad children' => [['type' => 'column', 'children' => 'broken']],
 ]);
 
-it('rejects duplicate or missing screens and bounds element count, nesting and screen count', function () {
+it('rejects duplicate or missing screens and bounds element count and nesting without a screen cap', function () {
     $large = $duplicate = $deep = $many = $this->preview;
     $duplicate['screens'][] = $duplicate['screens'][0];
     $large['screens'][1]['nodes'] = array_fill(0, 2001, ['type' => 'spacer']);
     for ($i = 0; $i < 40; $i++) {
         $deep['screens'][1]['nodes'] = [['type' => 'column', 'children' => $deep['screens'][1]['nodes']]];
     }
-    for ($i = 3; $i <= 31; $i++) {
+    for ($i = 3; $i <= 61; $i++) {
         $many['screens'][] = ['path' => '/s'.$i, 'nodes' => []];
     }
-    foreach ([$duplicate, $large, $deep, $many] as $invalid) {
+    SuperNativeRenderer::validate($many);
+    foreach ([$duplicate, $large, $deep] as $invalid) {
         expect(fn () => SuperNativeRenderer::validate($invalid))->toThrow(InvalidArgumentException::class);
     }
     expect(fn () => SuperNativeRenderer::render($this->preview, '/s404'))->toThrow(InvalidArgumentException::class);
