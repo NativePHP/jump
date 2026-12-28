@@ -93,7 +93,7 @@ function jumpPhotoFile(string $bytes, string $source = 'camera'): string
 
 test('the avatar opens local review and only an explicit upload sends the checked photo once', function (string $source) {
     $preview = visitJumpProfile(Http::sequence()->push(jumpProfileFrame())->push(jumpProfileFrame($this->jpeg)))
-        ->tap('My avatar')->assertSee('Change profile photo')->assertSee('Review your photo')
+        ->tap('My avatar')->assertSee('Change profile photo')->assertDontSee('Live data')->assertSee('Review your photo')
         ->call('reviewAction')->call('sendAction')->call('uploadProfilePhoto')->assertDontSee('Upload photo');
     $id = jumpPhotoPicker($preview, $source);
     $path = jumpPhotoFile($this->jpeg, $source);

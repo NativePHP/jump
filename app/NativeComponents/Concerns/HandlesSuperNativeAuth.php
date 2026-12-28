@@ -65,7 +65,9 @@ trait HandlesSuperNativeAuth
             $this->clearAccountContent();
             $this->resetAuthForm();
         } elseif (! $auth['signed_in'] && (($old[$this->authMode] ?? null) !== ($auth[$this->authMode] ?? null)
-            || ($data['name'] ?? '') !== ($this->snapshot['name'] ?? ''))) {
+            || ($data['name'] ?? '') !== ($this->snapshot['name'] ?? '')
+            || array_find($data['screens'], fn ($s) => $s['path'] === ($auth[$this->authMode] ?? null))
+                !== array_find($this->snapshot['screens'] ?? [], fn ($s) => $s['path'] === ($auth[$this->authMode] ?? null)))) {
             $this->resetAuthForm();
             $this->authNotice = 'The app changed. Check the destination before signing in.';
         }

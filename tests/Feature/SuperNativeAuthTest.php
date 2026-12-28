@@ -160,3 +160,23 @@ test('trusted Jump account chrome stays visible and peer changes preserve privat
     $screen->tap('Sign in')->wait()->assertSee('Private contact')->assertDontSee('Jump preview');
     expect(appAuthRequests()[0]->data())->toMatchArray(['email' => 'typing@example.test', 'password' => 'Private typing']);
 })->with(['ios', 'android']);
+
+test('uses the project form with local credential handlers on both platforms', function ($platform) {
+    $data = appAuthData();
+    $data['screens'][1]['auth_form'] = true;
+    $data['screens'][1]['nodes'] = [
+        ['type' => 'text', 'attrs' => ['text' => 'Your project login']],
+        ['type' => 'text', 'attrs' => ['text' => 'Email'], 'control' => ['id' => 1, 'kind' => 'input', 'secure' => false, 'limit' => 255, 'multiline' => false, 'group' => substr(hash('sha256', 'form.email'), 0, 16)]],
+        ['type' => 'text', 'attrs' => ['text' => 'Password'], 'control' => ['id' => 2, 'kind' => 'input', 'secure' => true, 'limit' => 255, 'multiline' => false, 'group' => 'aaabbbcccdddeeee']],
+        ['type' => 'pressable', 'to' => '/s1', 'children' => [['type' => 'text', 'attrs' => ['text' => 'Continue']]]],
+        ['type' => 'pressable', 'to' => '/s3', 'children' => [['type' => 'text', 'attrs' => ['text' => 'Reset access']]]],
+    ];
+    $preview = appAuthVisit(Http::response($data), platform: $platform)
+        ->assertSee('Your project login')->assertSee('hush-demo.laravel.cloud')
+        ->input('app-email', 'test@example.test')->input('app-password', 'password-demo');
+    expect(json_encode($preview->tree()))->not->toContain('test@example.test', 'password-demo');
+    $preview->tap('Continue')->wait();
+    expect(appAuthRequests())->toHaveCount(1)
+        ->and(appAuthRequests()[0]['mode'])->toBe('login');
+    $preview->tap('Reset access')->assertSee('Reset password');
+})->with(['ios', 'android']);

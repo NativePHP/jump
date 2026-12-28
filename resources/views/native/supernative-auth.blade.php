@@ -20,6 +20,14 @@
         </row>
     </column>
 </column>
+@if (\App\Support\SuperNativeRenderer::renderAccount($data, $authPage, $authGeneration, $buttons))
+    @if ($authError || $authNotice)
+        <text class="px-5 py-2 text-theme-on-surface">{{ $authError ?? $authNotice }}</text>
+    @endif
+    @if ($buttons->busy())
+        <activity-indicator size="sm" a11y-label="Submitting"/>
+    @endif
+@else
 <scroll-view class="w-full flex-1">
     <column class="w-full items-center">
         <column class="w-full max-w-[480] px-5 pt-2 pb-10 gap-5">
@@ -93,3 +101,5 @@
         </column>
     </column>
 </scroll-view>
+
+@endif
