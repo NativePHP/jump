@@ -7,6 +7,7 @@ namespace App\NativeComponents;
 use App\NativeComponents\Concerns\HandlesSuperNativeAuth;
 use App\NativeComponents\Concerns\HandlesSuperNativePhoto;
 use App\NativeComponents\Concerns\HasRequestButtons;
+use App\Support\ImportedElement;
 use App\Support\JumpCode;
 use App\Support\SuperNativeControls;
 use App\Support\SuperNativeDrafts;
@@ -36,6 +37,7 @@ use Native\Mobile\Events\Scanner\ScannerCancelled;
 use Native\Mobile\Facades\Camera;
 use Native\Mobile\Facades\Device;
 use Native\Mobile\Facades\Dialog;
+use Native\Mobile\Facades\System;
 use NativePHP\JumpClient\Facades\JumpClient;
 use NativePHP\LocalNotifications\Facades\LocalNotifications;
 use NativePHP\MediaPlayer\Facades\MediaPlayer;
@@ -609,6 +611,20 @@ final class SuperNativePreview extends NativeComponent
         $this->gestures?->scrolling->change($revision, $id);
     }
 
+    /** Local preview only. Resolve the current frame again before accepting an event. */
+    public function changeImported(string $scope, int $id, mixed $value = null): void
+    {
+        if (! $this->snapshot || $this->expires <= time() || $this->frame || ! empty($this->snapshot['live']) || ! empty($this->snapshot['auth']) || $this->updating || $this->readError || $this->liveOpen || $this->commentTarget) {
+            return;
+        }
+        $tree = $this->currentScreen()['native_frames'][System::platform()] ?? null;
+        if (! $tree || $id < 0 || $id >= 200 || $scope !== ImportedElement::scope($this->current, $tree)) {
+            return;
+        }
+        $state = $this->previewValues['imported'][$scope] ?? [];
+        $this->previewValues['imported'][$scope] = ImportedElement::update($tree, $state, $id, $value);
+    }
+
     public function importedPage(int $index): void
     {
         if (! $this->snapshot || $this->frame || ($this->snapshot['live'] ?? false)) {
@@ -637,6 +653,10 @@ final class SuperNativePreview extends NativeComponent
         }
         if ($this->commentTarget !== null || $this->liveOpen || $this->needsAuth()) {
             return;
+        }
+        // Password visibility never travels with the navigation history.
+        foreach (array_keys($this->previewValues['imported'] ?? []) as $scope) {
+            unset($this->previewValues['imported'][$scope]['reveal']);
         }
         if (str_starts_with($destination, 'sample:')) {
             if (! ($this->snapshot['live'] ?? false) && ! $this->frame && ! $this->updating && ! $this->readError) {

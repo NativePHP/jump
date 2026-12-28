@@ -258,6 +258,17 @@ final class SuperNativeRenderer
         $renderer->tabs($data, $screen, $path);
     }
 
+    /** Native stack coordination requires the actual stack at the root of an iOS frame. */
+    public static function standaloneStack(?array $data, string $path): bool
+    {
+        if (! $data || ! empty($data['auth']) || ! empty($data['live']) || System::platform() !== 'ios') {
+            return false;
+        }
+        $screen = (new self($data))->screens[$path] ?? [];
+
+        return ($screen['native_frames']['ios']['type'] ?? null) === 'native_root_stack';
+    }
+
     /** Append to the current Blade render, preserving the shell's callback registry. */
     public static function render(array $data, string $path, ?SuperNativeLive $frame = null, bool $canGoBack = true, array $values = [], ?SuperNativeGestures $gestures = null): void
     {
@@ -269,6 +280,11 @@ final class SuperNativeRenderer
         $renderer->checkScreen($screen);
         $renderer->controls = new SuperNativeControls($screen, $values);
         $renderer->gestures = $gestures ?? new SuperNativeGestures;
+        if (! $frame && empty($data['live']) && empty($data['auth']) && isset($screen['native_frames'][System::platform()])) {
+            Collector::attachElement(ImportedElement::frame($screen['native_frames'][System::platform()], $screen['nodes'], $renderer->controls, $renderer->screens, $path, $renderer->colors, $values['imported'] ?? []));
+
+            return;
+        }
         $revision = $renderer->controls->revision;
         if (isset($screen['nodes'][0]['top_bar']['options']['search-placeholder'])) {
             $renderer->search = $values[$revision]['bar-query'] ?? '';

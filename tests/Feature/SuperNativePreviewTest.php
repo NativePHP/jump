@@ -1982,3 +1982,39 @@ it('navigates captured pager states only for a new valid page', function (string
         ->call('importedPage', 1)->assertSee('Morning swim')
         ->call('importedPage', 0)->assertSee('Morning swim');
 })->with(['ios', 'android']);
+
+it('checks each imported native handler', function (string $platform) {
+    $dir = getenv('SN_CURBSHOT_QA');
+    $s = json_decode(file_get_contents("$dir/snapshot.json"), true, 64, JSON_THROW_ON_ERROR);
+    $s['draft_scope'] = bin2hex(random_bytes(32));
+    $p = liveJumpPreview(null, frames: Http::response($s), platform: $platform);
+    $results = (require base_path('tests/Support/VerifyImportedControls.php'))($p, $s, json_decode(file_get_contents("$dir/supernative.json"), true), $platform, $dir);
+    LocalNotifications::shouldReceive('requestPermission')->once();
+    foreach (json_decode(file_get_contents("$dir/review.json"), true)['controls'] as $r) {
+        $i = array_search($r['screen'], ['onboarding', 'intro-2', 'intro-3', 'intro-4'], true);
+        if ($i === false) {
+            continue;
+        }
+        $ref = new ReflectionProperty($p->instance(), 'current');
+        $ref->setValue($p->instance(), $s['screens'][$i]['path']);
+        $p->call('go', $s['screens'][$i]['path']);
+        if ($r['event'] === 'on_page_change') {
+            $target = ($i + 1) % 4;
+            $p->call('importedPage', $target);
+        } elseif ($r['label'] === 'Enable notifications') {
+            if ($i !== 3) {
+                continue;
+            }
+            $p->tap('preview-42');
+            $target = $i;
+        } else {
+            $target = match ($r['label']) {
+                'Continue' => $i + 1,'Back' => $i - 1,'Create your shop' => 4,'I already have a shop' => 5
+            };
+            $p->tap($r['label']);
+        }
+        $results[$r['id']] = $ref->getValue($p->instance()) === $s['screens'][$target]['path'] ? 'passed' : 'failed';
+    }
+    file_put_contents($dir.'/'.$platform.'-controls.json', json_encode(['snapshot' => hash_file('sha256', "$dir/snapshot.json"), 'controlResults' => $results], JSON_THROW_ON_ERROR));
+    expect($results)->not->toBeEmpty()->not->toContain('failed');
+})->with(['ios', 'android'])->skip(! getenv('SN_CURBSHOT_QA'),'Requires local Curbshot captures');

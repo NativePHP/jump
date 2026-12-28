@@ -1,5 +1,8 @@
 <?php
 
+use App\Support\ImportedElement;
+use App\Support\NativeFrame;
+use App\Support\SuperNativeControls;
 use App\Support\SuperNativeLive;
 use App\Support\SuperNativeRenderer;
 use Native\Mobile\Edge\CallbackRegistry;
@@ -341,4 +344,32 @@ it('renders captured pagers using native page callbacks and rejects unbound dest
         ->and($pager['props']['on_page_change'])->toBeInt();
     $this->preview['screens'][0]['nodes'][0]['pager']['pages'][1] = '/missing';
     expect(fn () => SuperNativeRenderer::validate($this->preview))->toThrow(InvalidArgumentException::class);
+});
+
+it('restores captured geometry with locally registered navigation and rejects raw handlers', function () {
+    $frame = ['type' => 'column', 'layout' => ['padding' => [1, 2, 3, 4]], 'children' => [['type' => 'button', 'props' => ['label' => 'Continue'], 'to' => '/s2']]];
+    $controls = new SuperNativeControls($this->preview['screens'][0], []);
+    $render = fn ($tree) => ImportedElement::frame($tree, [], $controls, ['/s2' => true])->toArray(new CallbackRegistry);
+    $node = $render($frame);
+    expect($node['layout']['padding'])->toBe([1, 2, 3, 4])->and($node['children'][0]['props']['on_press'])->toBeInt();
+    $frame['children'][0]['props']['on_press'] = 99;
+    expect(fn () => $render($frame))->toThrow(InvalidArgumentException::class);
+});
+
+it('keeps imported edits separate by control and validates option values', function () {
+    $tree = ['type' => 'column', 'children' => [
+        ['type' => 'toggle', 'local' => 'change'],
+        ['type' => 'select', 'local' => 'change', 'props' => ['options' => ['A', 'B']]],
+        ['type' => 'bare_text_input', 'local' => 'change'],
+    ]];
+    $state = ImportedElement::update($tree, [], 1, true);
+    $state = ImportedElement::update($tree, $state, 2, 'B');
+    $state = ImportedElement::update($tree, $state, 3, 'Note');
+    expect($state)->toBe([1 => true, 2 => 'B', 3 => 'Note'])
+        ->and(ImportedElement::update($tree, $state, 2, 'unknown'))->toBe($state)
+        ->and(ImportedElement::update($tree, $state, 1, 'bad'))->toBe($state)
+        ->and(ImportedElement::scope('/s1', $tree))->not->toBe(ImportedElement::scope('/s2', $tree));
+    foreach ([['type' => 'button', 'local' => 'php'], ['type' => 'toggle', 'local' => 'change', 'to' => '/s1'], ['type' => 'bare_text_input', 'local' => 'change', 'props' => ['secure' => true]]] as $invalid) {
+        expect((new NativeFrame)->valid($invalid))->toBeFalse();
+    }
 });
