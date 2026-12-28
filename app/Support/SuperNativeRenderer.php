@@ -106,7 +106,7 @@ final class SuperNativeRenderer
     }
 
     /** Check every screen before replacing the current preview. */
-    public static function validate(array $data): void
+    public static function validate(array $data): array
     {
         $renderer = new self($data);
         foreach ($renderer->screens as $screen) {
@@ -116,6 +116,8 @@ final class SuperNativeRenderer
                 $renderer->sampleScreen($screen, new SuperNativeSamples);
             }
         }
+
+        return $renderer->colors;
     }
 
     private function sampleScreen(array $screen, SuperNativeSamples $samples): array

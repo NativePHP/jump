@@ -2018,3 +2018,24 @@ it('checks each imported native handler', function (string $platform) {
     file_put_contents($dir.'/'.$platform.'-controls.json', json_encode(['snapshot' => hash_file('sha256', "$dir/snapshot.json"), 'controlResults' => $results], JSON_THROW_ON_ERROR));
     expect($results)->not->toBeEmpty()->not->toContain('failed');
 })->with(['ios', 'android'])->skip(! getenv('SN_CURBSHOT_QA'),'Requires local Curbshot captures');
+
+test('imported native controls use the project palette until the preview ends', function (string $platform) {
+    $shell = \Native\Mobile\UI\Theme::all();
+    $data = jumpPreviewSnapshot();
+    $data['theme'] = [
+        'light' => ['primary' => '#FED123', 'outline' => '#986543', 'on-surface' => '#FFFFFF'],
+        'dark' => ['primary' => '#ABC123', 'outline' => '#875432', 'on-surface' => '#EEEEEE'],
+        'fonts' => ['default' => 'untrusted'],
+    ];
+    $data['screens'][0]['native_frames'][$platform] = ['type' => 'column', 'children' => [
+        ['type' => 'outlined_text_input', 'props' => ['placeholder' => 'Email']],
+        ['type' => 'button', 'props' => ['variant' => 'ghost', 'label' => 'Next'], 'to' => '/s2'],
+    ]];
+    $frames = Http::sequence()->push($data)->push('', 410);
+    $preview = liveJumpPreview(Http::response([]), frames: $frames, platform: $platform);
+    $preview->assertNativeCalled('NativeUI.Theme.Set', fn ($p) => $p['light']['primary'] === '#FED123'
+        && $p['dark']['outline'] === '#875432' && $p['light']['on-surface'] === '#FFFFFF'
+        && ($p['fonts'] ?? []) === ($shell['fonts'] ?? []));
+    expect(\Native\Mobile\UI\Theme::all())->toBe($shell);
+    $preview->firePoll('refreshPreview')->assertNativeCalled('NativeUI.Theme.Set', fn ($p) => $p === $shell);
+})->with(['ios', 'android']);
