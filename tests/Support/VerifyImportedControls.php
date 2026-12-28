@@ -31,7 +31,22 @@ return static function (TestableComponent $preview, array $snapshot, array $mani
                     continue;
                 }
                 $key = "$slug/$path/$event";
+                $intent = $frame['preview'] ?? null;
+                $previewEvent = match ($intent) {
+                    'signature' => 'on_change',
+                    'refresh' => 'on_refresh',
+                    'zoom' => 'on_pinch_end',
+                    'select-item' => 'on_long_press',
+                    null => null,
+                    default => 'on_press',
+                };
                 $type = match (true) {
+                    $event === $previewEvent => match ($intent) {
+                        'zoom' => TestableComponent::EVENT_SLIDER_CHANGE,
+                        'select-item' => TestableComponent::EVENT_LONG_PRESS,
+                        'signature' => TestableComponent::EVENT_TEXT_CHANGE,
+                        default => TestableComponent::EVENT_PRESS,
+                    },
                     $event === 'on_change' && isset($frame['local']) => match ($frame['type']) {
                         'toggle' => TestableComponent::EVENT_TOGGLE_CHANGE,
                         'select' => TestableComponent::EVENT_SELECT_CHANGE,
@@ -77,14 +92,36 @@ return static function (TestableComponent $preview, array $snapshot, array $mani
                     default => '17'
                 };
                 $payload = match ($type) {
+                    TestableComponent::EVENT_SLIDER_CHANGE => ['value' => 1.6],
                     TestableComponent::EVENT_TEXT_CHANGE => ['text' => $next],
                     TestableComponent::EVENT_SELECT_CHANGE,TestableComponent::EVENT_TOGGLE_CHANGE => ['value' => $next],
                     default => []
                 };
                 $dispatch->invoke($preview, ['type' => $type, 'callback_id' => $id] + $payload);
                 $ok = $event === 'on_change' ? ($find()['props']['value'] ?? null) === $next : $current->getValue($preview->instance()) === ($frame['to'] ?? $snapshot['home']);
+                if ($event === $previewEvent) {
+                    $scope = \App\Support\ImportedElement::scope($page['path'], $page['native_frames'][$platform]);
+                    $values = (new ReflectionProperty($preview->instance(), 'previewValues'))->getValue($preview->instance());
+                    $state = $values['imported'][$scope] ?? [];
+                    $ok = ($state['intent'] ?? null) === $intent && match ($intent) {
+                        'zoom' => ($state['zoom'] ?? null) === 1.6,
+                        'select-item' => count($state['selected'] ?? []) > 0,
+                        'signature' => ($state['signed'] ?? false) === true,
+                        default => ($state['sequence'] ?? 0) > 0,
+                    };
+                    if ($ok && ! in_array($intent, ['zoom','signature','refresh','select-item','sync'], true)) {
+                        $preview->assertNativeCalled('Dialog.Alert', fn ($alert) => $alert['title'] === 'Preview only' && $alert['message'] !== '');
+                        $result[$key] = 'preview-only';
+                        continue;
+                    }
+                }
                 if (($frame['local'] ?? null) === 'reveal') {
-                    $ok = ($find()['props']['label'] ?? '') === 'Hide password' && ! str_contains(json_encode($preview->tree()), '"secure":true');
+                    $props = $find()['props'];
+                    $ok = ($props['a11y_label'] ?? '') === 'Hide password'
+                        && (isset($node['props']['leading_icon'])
+                            ? ($props['leading_icon'] ?? '') === 'eye-off' && ($props['label'] ?? '') === ($node['props']['label'] ?? '')
+                            : ($props['label'] ?? '') === 'Hide password')
+                        && ! str_contains(json_encode($preview->tree()), '"secure":true');
                 }
                 if (($frame['local'] ?? null) === 'clear') {
                     $ok = str_contains(json_encode($preview->tree()), '"clear_token":"1"');

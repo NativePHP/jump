@@ -283,7 +283,7 @@ final class SuperNativeRenderer
         $renderer->controls = new SuperNativeControls($screen, $values);
         $renderer->gestures = $gestures ?? new SuperNativeGestures;
         if (! $frame && empty($data['live']) && empty($data['auth']) && isset($screen['native_frames'][System::platform()])) {
-            Collector::attachElement(ImportedElement::frame($screen['native_frames'][System::platform()], $screen['nodes'], $renderer->controls, $renderer->screens, $path, $renderer->colors, $values['imported'] ?? []));
+            Collector::attachElement(ImportedElement::frame($screen['native_frames'][System::platform()], $screen['nodes'], $renderer->controls, $renderer->screens, $path, ImportedTheme::resolve($renderer->colors, $data['nativeTheme'] ?? null), $values['imported'] ?? [], System::platform()));
 
             return;
         }

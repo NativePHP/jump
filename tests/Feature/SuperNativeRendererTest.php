@@ -373,3 +373,45 @@ it('keeps imported edits separate by control and validates option values', funct
         expect((new NativeFrame)->valid($invalid))->toBeFalse();
     }
 });
+
+it('isolates imported focus chains and explains unavailable actions', function () {
+    $frame = ['type' => 'column', 'children' => [
+        ['type' => 'outlined_text_input', 'props' => ['focus_ref' => 'email', 'keyboard' => 'email', 'next_focus' => 'password', 'debounce_ms' => 120]],
+        ['type' => 'bare_text_input', 'props' => ['focus_ref' => 'password', 'secure' => true]],
+        ['type' => 'button', 'props' => ['label' => 'Pay']],
+    ]];
+    $controls = new SuperNativeControls($this->preview['screens'][0], []);
+    $render = fn ($path) => ImportedElement::frame($frame, [], $controls, [], $path)->toArray(new CallbackRegistry)['children'];
+    [$email, $password, $pay] = $render('/s1');
+    expect($email['props']['next_focus'])->toBe($password['props']['focus_ref'])
+        ->and($email['props']['focus_ref'])->not->toBe($render('/s2')[0]['props']['focus_ref'])
+        ->and($email['props']['keyboard'])->toBe('email')
+        ->and($pay['props']['on_press'])->toBeInt()
+        ->and($pay['props']['a11y_hint'])->toContain('Unavailable');
+});
+
+it('validates native theme aliases and geometry before bridge delivery', function () {
+    $tokens = \App\Support\ImportedTheme::resolve([], ['light' => ['outline' => '#9A9078'], 'radius-md' => 12, 'fonts' => ['headline' => 'ArchivoNarrow-Bold', 'default' => '../secret'], 'font-lg' => 99999]);
+    expect($tokens)->toBe(['light' => ['outline' => '#9A9078'], 'radius-md' => 12, 'fonts' => ['headline' => 'ArchivoNarrow-Bold']]);
+});
+
+it('restricts imported preview events and never keeps signature payloads', function () {
+    $valid = new \App\Support\NativeFrame;
+    expect($valid->valid(['type'=>'button','preview'=>'purchase']))->toBeTrue()
+        ->and($valid->valid(['type'=>'button','preview'=>'runCode']))->toBeFalse()
+        ->and($valid->valid(['type'=>'button','preview'=>'checkout','to'=>'/s1']))->toBeFalse()
+        ->and($valid->valid(['type'=>'text','preview'=>'signature']))->toBeFalse();
+    $state = \App\Support\ImportedElement::update(['type'=>'signature_pad','preview'=>'signature'], [], 0, 'private signature data');
+    expect($state['signed'])->toBeTrue()->and(json_encode($state))->not->toContain('private signature data');
+});
+
+it('uses available whitespace for iOS plain targets without touching Android or sharing a gap twice', function () {
+    $controls = new SuperNativeControls($this->preview['screens'][0], []);
+    $button = ['type' => 'button', 'props' => ['variant' => 'ghost', 'label' => 'Action']];
+    $tree = ['type' => 'column', 'layout' => ['padding' => [4, 0, 18, 0], 'gap' => 8], 'children' => [$button, $button]];
+    $render = fn ($os) => ImportedElement::frame($tree, [], $controls, [], platform: $os)->toArray(new CallbackRegistry)['children'];
+    $ios = $render('ios');
+    expect($ios[0]['layout']['margin'])->toEqual([-4, 0, -4, 0])
+        ->and($ios[1]['layout']['margin'])->toEqual([-4, 0, -12, 0])
+        ->and($render('android')[0]['layout']['margin'] ?? null)->toBeNull();
+});
