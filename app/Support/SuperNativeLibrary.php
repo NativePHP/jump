@@ -88,8 +88,11 @@ final class SuperNativeLibrary
                     $copy['row_index'] = $index;
                     self::fill($copy, $row, $spec);
                     if (self::extractMenu($copy)) {
-                        $copy['attrs']['class'] = 'flex-1 '.str_replace('w-full', '', $copy['attrs']['class'] ?? '');
-                        $out[] = ['type' => 'row', 'attrs' => ['class' => 'w-full items-center'], 'children' => [$copy, ['type' => 'record_menu', 'index' => $index]]];
+                        // Keep the menu inside the card without nesting its tap target.
+                        $frame = preg_replace('/\b(?:w-full|items-stretch)\b/', '', $copy['attrs']['class'] ?? '');
+                        $spacing = $index < count($rows) - 1 ? ' mb-3' : '';
+                        $copy['attrs']['class'] = 'flex-1 items-stretch';
+                        $out[] = ['type' => 'row', 'attrs' => ['class' => 'w-full items-center '.trim($frame).$spacing], 'children' => [$copy, ['type' => 'record_menu', 'index' => $index]]];
                     } else {
                         $out[] = $copy;
                     }

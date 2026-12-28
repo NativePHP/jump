@@ -864,7 +864,7 @@ final class SuperNativeRenderer
                 Collector::open('column', ['class' => 'items-center']);
                 foreach ($actions as $operation => $label) {
                     Collector::open('pressable', ['class' => 'p-3 min-h-11 min-w-11', 'a11y-label' => $label === '•••' ? 'More options' : $label, '_press' => "localPreview('{$this->controls->revision}', '$operation', $row)"]);
-                    Collector::leaf('text', ['text' => $label, 'class' => 'text-theme-primary font-semibold']);
+                    Collector::leaf('text', ['text' => $label, 'class' => $this->classes('text-theme-primary font-semibold')]);
                     Collector::close();
                 }
                 Collector::close();
@@ -1043,6 +1043,16 @@ final class SuperNativeRenderer
                 }
                 Collector::open($kind, $attrs);
                 $children = $node['children'] ?? [];
+                // In a row flex-1 fills width only. Give a framed editor the
+                // available height so blank space also accepts focus and taps.
+                if ($kind === 'row' && preg_match('/(?:^|\s)h-(?:[1-9]\d*|\[\d+(?:px)?\])(?:\s|$)/', $class)) {
+                    foreach ($children as $i => $child) {
+                        if (($child['control']['kind'] ?? '') === 'input' && ! empty($child['control']['multiline'])
+                            && empty($child['control']['secure']) && ! preg_match('/(?:^|\s)h-/', $child['attrs']['class'] ?? '')) {
+                            $children[$i]['attrs']['class'] = trim(($child['attrs']['class'] ?? '').' h-full');
+                        }
+                    }
+                }
                 $last = $children[array_key_last($children)] ?? null;
                 if (($last['scrolling']['kind'] ?? null) === 'sheet_pane') {
                     $last = $children[count($children) - 2] ?? null;
