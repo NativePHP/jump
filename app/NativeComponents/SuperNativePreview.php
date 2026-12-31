@@ -567,6 +567,13 @@ final class SuperNativePreview extends NativeComponent
 
             return;
         }
+        if ($this->challenge !== null) {
+            if (time() >= $this->challengeDeadline) {
+                $this->deviceVerified(false, $this->challenge);
+            }
+
+            return;
+        }
         if ($this->pageRead && time() >= $this->pageDeadline) {
             $this->finishPage($this->pageRead, 0);
         }
@@ -694,6 +701,7 @@ final class SuperNativePreview extends NativeComponent
             $moved = $this->followSimulator($response);
             if ($this->needsAuth()) {
                 $this->current = $data['auth'][$this->authMode] ?? '';
+                $this->checkDevice();
 
                 return;
             }
@@ -1690,6 +1698,7 @@ final class SuperNativePreview extends NativeComponent
         $this->lastSimulatorVisit = null;
         $this->reconnectScan = null;
         $this->appearanceOverride = null;
+        $this->resetDevice();
         $this->authHost = $this->token = $this->etag = $this->snapshot = null;
         $this->message = $message;
     }
