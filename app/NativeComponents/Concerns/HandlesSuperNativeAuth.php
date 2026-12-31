@@ -12,6 +12,8 @@ use Throwable;
 /** Authentication belongs to the previewed app and lasts only for this grant. */
 trait HandlesSuperNativeAuth
 {
+    use RemembersLiveAccount;
+
     private const AUTH_PAGES = ['login' => 'Sign in', 'register' => 'Create account', 'forgot' => 'Reset password'];
 
     private ?string $authHost = null;
@@ -59,6 +61,11 @@ trait HandlesSuperNativeAuth
                 throw new InvalidArgumentException('Invalid sign-in screen.');
             }
         }
+        $key = $this->deviceScope($auth);
+        if ($this->authHost !== null && $this->deviceKey !== $key) {
+            throw new InvalidArgumentException('The sign-in scope changed.');
+        }
+        $this->deviceKey = $key;
         $this->authHost = $host;
         $old = $this->snapshot['auth'] ?? null;
         if (($old['signed_in'] ?? null) !== $auth['signed_in']) {
@@ -75,6 +82,7 @@ trait HandlesSuperNativeAuth
 
     private function resetAuthForm(string $mode = 'login'): void
     {
+        $this->useBiometrics = false;
         $this->authMode = $mode;
         $this->authInput = [];
         $this->authError = $this->authNotice = $this->authAttempt = $this->logoutTarget = null;
@@ -83,7 +91,7 @@ trait HandlesSuperNativeAuth
 
     private function canAuthenticate(): bool
     {
-        if ($this->authBusy || ! $this->token || ! $this->snapshot || ! $this->authHost || $this->updating) {
+        if ($this->challenge || $this->authBusy || ! $this->token || ! $this->snapshot || ! $this->authHost || $this->updating) {
             return false;
         }
         if ($this->expires <= time()) {
@@ -155,6 +163,7 @@ trait HandlesSuperNativeAuth
                 return;
             }
             $mode = 'logout';
+            $this->forgetDevice();
         } elseif ($this->needsAuth()) {
             $email = trim($this->authInput['email'] ?? '');
             $name = trim($this->authInput['name'] ?? '');
@@ -186,6 +195,10 @@ trait HandlesSuperNativeAuth
             return;
         }
 
+        if ($this->deviceKey && $mode === 'login') {
+            $fields['remember'] = true;
+            $fields['challenge'] = $this->useBiometrics;
+        }
         $signature = hash_hmac('sha256', serialize([$mode, $fields]), $this->token);
         if (($this->authAttempt['signature'] ?? null) !== $signature) {
             $this->authAttempt = ['signature' => $signature, 'id' => (string) Str::uuid()];
@@ -211,6 +224,20 @@ trait HandlesSuperNativeAuth
                 return;
             }
             if ($response->ok() && is_bool($response->json('signed_in'))) {
+                if ($this->deviceKey && in_array($mode, ['login', 'register'], true)) {
+                    $this->forgetDevice();
+                    $handle = $response->json('handle');
+                    if ($mode === 'login' && is_string($handle) && preg_match('/^[a-f0-9]{64}$/D', $handle)) {
+                        if ($this->useBiometrics) {
+                            $this->promptDevice($handle);
+
+                            return;
+                        }
+                        if ($response->json('signed_in') === true) {
+                            $this->rememberDevice($handle, false);
+                        }
+                    }
+                }
                 $this->reloadAccount();
                 if ($this->needsAuth()) {
                     if ($mode === 'forgot' && $response->json('sent') === true) {
@@ -254,6 +281,9 @@ trait HandlesSuperNativeAuth
             'authPage' => $this->authMode, 'authTitle' => self::AUTH_PAGES[$this->authMode],
             'authGeneration' => $this->authGeneration, 'confirmingLogout' => $this->logoutTarget !== null,
             'authError' => $this->authError, 'authNotice' => $this->authNotice,
+            'deviceAvailable' => $this->deviceKey !== null && $this->authMode === 'login',
+            'deviceLocked' => $this->challenge !== null,
+            'useBiometrics' => $this->useBiometrics,
             'authColor' => $color,
             'authInk' => 0.2126 * $r + 0.7152 * $g + 0.0722 * $b > 0.179 ? 'text-black' : 'text-white',
         ];

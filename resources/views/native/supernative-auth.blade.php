@@ -18,9 +18,14 @@
                 <text class="w-full text-sm font-semibold text-theme-on-surface">{{ $authHost }}</text>
             </column>
         </row>
+        @if ($deviceAvailable && !$deviceLocked)
+            <checkbox ref="live-device-lock" :value="$useBiometrics" label="Use biometrics on this device" @change="chooseBiometrics"/>
+        @endif
     </column>
 </column>
-@if (\App\Support\SuperNativeRenderer::renderAccount($data, $authPage, $authGeneration, $buttons))
+@if ($deviceLocked)
+    <text class="px-5 py-3 text-theme-on-surface">Confirm on your device to continue.</text>
+@elseif (\App\Support\SuperNativeRenderer::renderAccount($data, $authPage, $authGeneration, $buttons))
     @if ($authError || $authNotice)
         <text class="px-5 py-2 text-theme-on-surface">{{ $authError ?? $authNotice }}</text>
     @endif

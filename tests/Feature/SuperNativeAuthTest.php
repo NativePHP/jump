@@ -2,7 +2,11 @@
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Native\Mobile\Events\Biometric\Completed;
 use Native\Mobile\Events\Motion\ShakeDetected;
+use Native\Mobile\Facades\Biometrics;
+use Native\Mobile\Facades\SecureStorage;
+use Native\Mobile\PendingBiometric;
 use Native\Mobile\Testing\Native;
 use Native\Mobile\Testing\TestableComponent;
 use NativePHP\JumpClient\Facades\JumpClient;
@@ -180,3 +184,84 @@ test('uses the project form with local credential handlers on both platforms', f
         ->and(appAuthRequests()[0]['mode'])->toBe('login');
     $preview->tap('Reset access')->assertSee('Reset password');
 })->with(['ios', 'android']);
+
+function deviceAuthData(bool $signedIn = false): array
+{
+    $data = appAuthData($signedIn);
+    $data['auth']['device_scope'] = hash('sha256', 'studio-account-and-project');
+
+    return $data;
+}
+
+function mockLivePrompt(object $state): void
+{
+    $prompt = Mockery::mock(PendingBiometric::class);
+    $prompt->shouldReceive('id')->once()->andReturnUsing(function ($id) use ($state, $prompt) {
+        $state->id = $id;
+
+        return $prompt;
+    });
+    $prompt->shouldReceive('prompt')->once()->andReturn(true);
+    Biometrics::shouldReceive('prompt')->once()->andReturn($prompt);
+}
+
+test('Live enrollment saves only after a matching biometric event and fresh account validation', function ($platform) {
+    $state = new stdClass;
+    mockLivePrompt($state);
+    $handle = str_repeat('b', 64);
+    SecureStorage::shouldReceive('get')->andReturn(null);
+    SecureStorage::shouldReceive('delete')->once()->andReturn(true);
+    SecureStorage::shouldReceive('set')->once()->withArgs(function ($key, $value) use ($handle) {
+        return str_starts_with($key, 'jump.live.') && json_decode($value, true) === ['handle' => $handle, 'lock' => true];
+    })->andReturn(true);
+    $preview = appAuthVisit(Http::sequence()->push(deviceAuthData())->push(deviceAuthData(true)),
+        Http::sequence()->push(['signed_in' => false, 'handle' => $handle])->push(['signed_in' => true]), platform: $platform);
+    $preview->assertElement('checkbox')->check('live-device-lock')
+        ->input('app-email', 'demo@example.test')->input('app-password', 'password-test')
+        ->tap('Sign in')->wait()->assertSee('Confirm on your device to continue.')
+        ->emitNative(Completed::class, ['success' => true, 'id' => 'wrong'])
+        ->firePoll('refreshPreview')->assertDontSee('Private contact');
+    expect(appAuthRequests())->toHaveCount(1)->and(appAuthRequests()[0]['challenge'])->toBeTrue()
+        ->and(json_encode($preview->tree()))->not->toContain($handle);
+    $preview->emitNative(Completed::class, ['success' => true, 'id' => $state->id])->assertSee('Private contact');
+    expect(appAuthRequests()[1]['mode'])->toBe('resume')->and(appAuthRequests()[1]['handle'])->toBe($handle);
+})->with(['ios', 'android']);
+
+test('returning Live accounts wait for biometrics and cancellation stays on password login', function ($success) {
+    $state = new stdClass;
+    mockLivePrompt($state);
+    $handle = str_repeat('c', 64);
+    SecureStorage::shouldReceive('get')->andReturn(json_encode(['handle' => $handle, 'lock' => true]));
+    $preview = appAuthVisit(Http::sequence()->push(deviceAuthData())->push(deviceAuthData(true)), Http::response(['signed_in' => true]));
+    expect(appAuthRequests())->toBeEmpty()->and(appAuthRequests('live'))->toBeEmpty();
+    $preview->emitNative(Completed::class, ['success' => $success, 'id' => $state->id]);
+    if ($success) {
+        $preview->assertSee('Private contact');
+        expect(appAuthRequests()[0]['handle'])->toBe($handle);
+    } else {
+        $preview->assertSee('Sign in with your password to continue.')->assertDontSee('Private contact');
+        expect(appAuthRequests())->toBeEmpty();
+    }
+})->with([true, false]);
+
+test('an expired unlocked session clears secure storage and never loads account data', function () {
+    SecureStorage::shouldReceive('get')->once()->andReturn(json_encode(['handle' => str_repeat('d', 64), 'lock' => false]));
+    SecureStorage::shouldReceive('delete')->once()->andReturn(true);
+    appAuthVisit(Http::response(deviceAuthData()), Http::response([], 422))
+        ->assertSee('Your session expired. Sign in again.')->assertDontSee('Private contact');
+    expect(appAuthRequests('live'))->toBeEmpty();
+});
+
+test('unchecked login remembers a valid session without opting in and logout removes it', function () {
+    $handle = str_repeat('a', 64);
+    SecureStorage::shouldReceive('get')->once()->andReturn(null);
+    SecureStorage::shouldReceive('delete')->twice()->andReturn(true);
+    SecureStorage::shouldReceive('set')->once()->withArgs(fn ($key, $value) => json_decode($value, true) === ['handle' => $handle, 'lock' => false])->andReturn(true);
+    Biometrics::shouldReceive('prompt')->never();
+    $preview = appAuthVisit(Http::sequence()->push(deviceAuthData())->push(deviceAuthData(true))->push(deviceAuthData()),
+        Http::sequence()->push(['signed_in' => true, 'handle' => $handle])->push(['signed_in' => false]));
+    $preview->input('app-email', 'demo@example.test')->input('app-password', 'password-test')
+        ->tap('Sign in')->wait()->assertSee('Private contact')->call('requestLogout');
+    $preview->call('submitAuth', $preview->instance()->render()->getData()['authGeneration'])->assertDontSee('Private contact');
+    expect(appAuthRequests()[1]['mode'])->toBe('logout');
+});
