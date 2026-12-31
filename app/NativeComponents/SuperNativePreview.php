@@ -923,6 +923,7 @@ final class SuperNativePreview extends NativeComponent
             $this->current = $destination;
         }
         if ($this->current !== $from) {
+            $this->vibrateForInteraction(false);
             $this->menuRow = null;
             $this->confirmDelete = false;
             $this->pluginState = [];
@@ -1075,11 +1076,24 @@ final class SuperNativePreview extends NativeComponent
         }
     }
 
+    private function vibrateForInteraction(bool $saving): void
+    {
+        $mode = $this->snapshot['tapFeedback'] ?? null;
+        if ($mode === 'navigationAndSaves' || (! $saving && $mode === 'navigation')) {
+            rescue(static fn () => Device::vibrate(), false, report: false);
+        }
+    }
+
     private function showSaved(): void
     {
         $this->savedUntil = time() + 5;
         if (! $this->toolsOpen) {
-            Dialog::toast('Saved');
+            $this->vibrateForInteraction(true);
+            if (($this->snapshot['saveNotice'] ?? null) === 'alert') {
+                Dialog::alert('Saved', 'Your changes were saved.', ['OK'])->show();
+            } else {
+                Dialog::toast('Saved');
+            }
         }
     }
 
