@@ -167,6 +167,25 @@ enum JumpClientFunctions {
         }
     }
 
+    // MARK: - JumpClient.DeviceModel
+
+    /// The hardware model, such as "iPhone18,1". `UIDevice.model` only says
+    /// "iPhone". The simulator reports the model it's simulating. This names a
+    /// kind of phone, never one particular phone.
+    final class DeviceModel: BridgeFunction {
+        func execute(parameters: [String: Any]) throws -> [String: Any] {
+            if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+                return ["model": simulated]
+            }
+            var system = utsname()
+            guard uname(&system) == 0 else { return [:] }
+            let model = withUnsafeBytes(of: &system.machine) { bytes in
+                String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+            }
+            return model.isEmpty ? [:] : ["model": model]
+        }
+    }
+
     // MARK: - JumpClient.Connect
 
     /// Connect to a dev server by host + port. Drives `JumpBridgeRelay`, which

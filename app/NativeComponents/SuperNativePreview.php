@@ -11,6 +11,7 @@ use App\Support\ImportedElement;
 use App\Support\ImportedPlugins;
 use App\Support\ImportedTheme;
 use App\Support\JumpCode;
+use App\Support\PhoneDetails;
 use App\Support\SuperNativeControls;
 use App\Support\SuperNativeDrafts;
 use App\Support\SuperNativeGestures;
@@ -221,7 +222,7 @@ final class SuperNativePreview extends NativeComponent
         }
 
         try {
-            $response = self::request($ticket)->post(self::BASE.'/claim');
+            $response = self::request($ticket)->post(self::BASE.'/claim', PhoneDetails::payload());
             if (! $response->ok()) {
                 $this->endPreview(match ($response->status()) {
                     410 => 'This code has expired or was already scanned. Show a new QR code in SuperNative.',

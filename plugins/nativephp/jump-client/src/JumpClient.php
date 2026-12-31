@@ -46,6 +46,23 @@ class JumpClient
     }
 
     /**
+     * The hardware model of this iPhone or iPad, like `iPhone18,1`. Null on
+     * Android, where Device::getInfo() already has the model, and on shells
+     * from before this bridge function.
+     */
+    public function deviceModel(): ?string
+    {
+        if (! function_exists('nativephp_can') || ! nativephp_can('JumpClient.DeviceModel')) {
+            return null;
+        }
+
+        $json = nativephp_call('JumpClient.DeviceModel', '{}');
+        $model = is_string($json) ? (json_decode($json, true, 4)['model'] ?? null) : null;
+
+        return is_string($model) && $model !== '' ? $model : null;
+    }
+
+    /**
      * Connect to a dev server.
      *
      * Hands the host/port to the native relay, which fetches `/jump/info`,

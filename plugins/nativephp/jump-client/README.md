@@ -17,6 +17,7 @@ which finds the servers on the LAN; this plugin does not depend on it.
 use NativePHP\JumpClient\Facades\JumpClient;
 
 JumpClient::connect($host, $port);   // connect to a dev server
+JumpClient::deviceModel();           // "iPhone18,1" on iOS, null on Android
 ```
 
 When a session ends (the server goes away, or the user swipes out) the shell
