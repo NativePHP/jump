@@ -3,33 +3,24 @@
 namespace App\NativeComponents;
 
 use App\NativeComponents\Concerns\InteractsWithDiscovery;
-use App\NativeComponents\Concerns\SearchesDocs;
-use App\NativeComponents\Layouts\JumpTabsLayout;
 use App\Support\DiscoveredServers;
-use App\Support\DocsIndex;
+use App\Support\JumpCode;
 use Illuminate\View\View;
 use Native\Mobile\Attributes\On;
 use Native\Mobile\Edge\NativeComponent;
+use Native\Mobile\Edge\Transition;
 use Native\Mobile\Events\Scanner\CodeScanned;
-use Native\Mobile\Facades\Scanner;
 
-/**
- * Scanner tab — the Jump home / launcher.
- *
- * Marketing hero + Playground card + quick-access cards. LAN dev-server
- * discovery is now app-wide: the "N servers nearby" pill floats over every tab
- * from {@see JumpTabsLayout} and its state lives
- * in {@see DiscoveredServers} (fed via {@see InteractsWithDiscovery}).
- * Scanning a jump:// QR still connects from here.
- */
+/** SuperNative preview launcher. LAN discovery remains available alongside cloud QR pairing. */
 class Home extends NativeComponent
 {
     use InteractsWithDiscovery;
-    use SearchesDocs;
 
     protected bool $hidesNavBar = true;
 
     public bool $showHow = false;
+
+    public bool $invalidCode = false;
 
     public function navTitle(): string
     {
@@ -39,28 +30,46 @@ class Home extends NativeComponent
     public function mount(): void
     {
         $this->startDiscovery();
+    }
 
-        // Home is the first screen, so this is app launch: fetch the docs in
-        // the background now so the Docs tab and search never wait on them.
-        DocsIndex::refreshInBackground();
+    public function myApps(): void
+    {
+        $this->navigate('/companion', ['fromButton' => true]);
     }
 
     public function scan(): void
     {
-        Scanner::scan()->prompt('Scan a Jump QR code');
+        $this->invalidCode = false;
+        JumpCode::scan();
     }
 
-    /**
-     * A scanned jump://connect?host=&port= QR connects to that dev server.
-     * Routed through the trait's connect() so the first-time escape-hatch
-     * coaching sheet gates this path too.
-     */
     #[On(CodeScanned::class)]
-    public function codeScanned(string $data): void
+    public function codeScanned(string $data, ?string $id = null): void
     {
-        if (preg_match('#[?&]host=([^&]+).*?[?&]port=([^&]+)#', $data, $m)
-            || preg_match('#"host"\s*:\s*"([^"]+)".*?"port"\s*:\s*"?([^",}]+)#', $data, $m)) {
-            $this->connect(urldecode($m[1]), urldecode($m[2]));
+        // A late result from a dismissed preview cannot launch a new session here.
+        if (str_starts_with($id ?? '', 'reconnect-')) {
+            return;
+        }
+
+        $code = JumpCode::parse($data);
+        $this->invalidCode = $code === null;
+        if (isset($code['project'])) {
+            $this->navigate('/jump/preview/'.$code['project']);
+        } elseif (isset($code['ticket'])) {
+            app()->instance('jump.pending-supernative', $code['ticket']);
+            $this->navigate('/supernative', transition: Transition::SlideFromBottom);
+        } elseif ($code) {
+            $this->connect($code['host'], $code['port']);
+        }
+    }
+
+    public function onResume(): void
+    {
+        // Local sessions take over the launcher and need its first-run exit hint.
+        if (app()->bound('jump.pending-local')) {
+            $local = app('jump.pending-local');
+            app()->forgetInstance('jump.pending-local');
+            $this->connect($local['host'], $local['port']);
         }
     }
 
@@ -79,23 +88,8 @@ class Home extends NativeComponent
         $this->showHow = false;
     }
 
-    public function playground(): void
-    {
-        $this->navigate('/playground');
-    }
-
-    public function goDocs(): void
-    {
-        $this->navigate('/docs');
-    }
-
-    public function goVideos(): void
-    {
-        $this->navigate('/videos');
-    }
-
     public function render(): View
     {
-        return view('native.home');
+        return view('native.home', ['servers' => app(DiscoveredServers::class)->all()]);
     }
 }

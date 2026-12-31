@@ -30,11 +30,12 @@ remote session is live.
 
 ## Build hook
 
-The `pre_compile` hook `native:jump-client:patch-shell` runs before every
-native compile and:
+The `post_compile` hook `native:jump-client:patch-shell` runs after plugin
+sources are copied and before Xcode or Gradle builds the app.
 
 - forks the shell's `NativeElementBridge` (iOS and Android) so element events
-  go to the remote dev server while a Jump session is live;
+  go to the remote dev server while a Jump session is live
+- removes iOS debug prints that expose scanned project QR credentials
 - on Android, rewrites `network_security_config.xml` to allow cleartext in
   release builds, because Jump talks plain HTTP/WS to LAN dev servers.
 

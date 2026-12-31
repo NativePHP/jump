@@ -35,7 +35,9 @@ final class JumpElementRuntime: ObservableObject, @unchecked Sendable {
 
     /// Set while exiting a session so a late in-flight publish can't resurrect
     /// the overlay. Reset by initialize() when a fresh session begins.
-    private var suppressed = false
+    private var suppressed = true
+    private var sessionGeneration: UInt = 0
+    private var launcherTree: NativeUITree?
 
     /// Last applied (diffed) tree, and the last tree per native-chrome URI —
     /// diff baselines so unchanged subtrees keep their refs across publishes and
@@ -50,27 +52,46 @@ final class JumpElementRuntime: ObservableObject, @unchecked Sendable {
     func initialize() {
         logger.info("Element.Init")
         DispatchQueue.main.async {
+            guard !self.suppressed else { return }
             registerPluginRenderers()  // shell's renderer registration (idempotent, main-thread)
-            self.suppressed = false
             self.isActive = true
         }
     }
 
-    /// Tear down the current session's UI and stop routing events remotely.
+    /// A remote app borrows the shell's native renderer. Restore the local
+    /// screen in one main-queue turn, without ever mounting an empty WebView.
+    private func releaseRenderer() {
+        sessionGeneration &+= 1
+        isActive = false
+        publishLock.lock()
+        pendingPublishJson = nil
+        publishLock.unlock()
+        guard let home = launcherTree else { return }
+        launcherTree = nil
+
+        let ui = NativeUIBridge.shared
+        ui.navigationPending = false
+        ui.pendingTransition = nil
+        ui.outgoingScreen = nil
+        ui.backdropScreen = nil
+        ui.isReloading = false
+        ui.screenKey = ui.nextScreenKey()
+        ui.currentTree = home
+        ui.isActive = true
+    }
+
     func endSession() {
         DispatchQueue.main.async {
             self.suppressed = true
-            self.isActive = false
-            NativeUIBridge.shared.isActive = false
-            NativeUIBridge.shared.currentTree = nil
+            self.releaseRenderer()
         }
         reset()
     }
 
     func beginSession() {
         DispatchQueue.main.async {
+            self.releaseRenderer()
             self.suppressed = false
-            self.isActive = false
             NativeUIBridge.shared.navigationPending = false
             NativeUIBridge.shared.pendingTransition = nil
         }
@@ -107,6 +128,11 @@ final class JumpElementRuntime: ObservableObject, @unchecked Sendable {
         // Mirror the shell's embedded NativeElementBridge apply logic so
         // transitions + view reuse behave identically on the remote path.
         let ui = NativeUIBridge.shared
+        // Capture only the local launcher, after any connection sheet has
+        // closed. Never retain a remote page as the next session's home.
+        if launcherTree == nil, let local = ui.currentTree, local.root.props.getString("ref") == "jump-launcher" {
+            launcherTree = local
+        }
         let prevRootType = ui.currentTree?.root.type
         let newRootType = tree.root.type
         let isNav = ui.navigationPending
@@ -147,13 +173,15 @@ final class JumpElementRuntime: ObservableObject, @unchecked Sendable {
         // newly-staged pendingTransition for its exit BEFORE the swap — else
         // SwiftUI removes it with the previous nav's transition (the stutter).
         if isNav && !nativeChromeContinuation && wasActive {
+            let generation = sessionGeneration
             DispatchQueue.main.async {
-                ui.screenKey += 1
+                guard !self.suppressed, self.sessionGeneration == generation else { return }
+                ui.screenKey = ui.nextScreenKey()
                 ui.currentTree = finalTree
                 if ui.isReloading { ui.isReloading = false }
             }
         } else {
-            if isNav && !nativeChromeContinuation { ui.screenKey += 1 }
+            if isNav && !nativeChromeContinuation { ui.screenKey = ui.nextScreenKey() }
             ui.currentTree = finalTree
             if ui.isReloading { ui.isReloading = false }
         }

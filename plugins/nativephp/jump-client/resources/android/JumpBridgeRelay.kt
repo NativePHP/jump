@@ -163,11 +163,13 @@ object JumpBridgeRelay {
                 // flipping isActive shows it immediately (mirrors iOS).
                 NativeUIBridge.isActive.value = true
             }
-            // Wake the LOCAL Jump home runloop parked in wait_event with a
-            // benign native event: the runloop re-renders Home and its publish
-            // restores the tree (the "3-finger swipe → white screen" fix);
-            // the __jumpResume listener also resyncs the server list.
+            // Restore discovery and the local theme for both kinds of session.
             NativeElementBridge.sendNativeEvent("__jumpResume", "{}")
+            if (elementLive) {
+                // endSession cleared the native tree, but PHP still remembers
+                // its last Home frame. An unchanged Home would be skipped.
+                NativeElementBridge.nativeElementWriteEvent(EventType.FULL_FRAME, 0, 0, null)
+            }
         }
     }
 
@@ -359,6 +361,17 @@ object JumpBridgeRelay {
         val method = json.optString("method", "")
         if (requestId.isEmpty() || method.isEmpty()) {
             Log.w(TAG, "Bridge call missing id or method")
+            return
+        }
+
+        if (method == "JumpClient.Dictate" || method.startsWith("PushNotification.") ||
+            (method.startsWith("SecureStorage.") && json.optJSONObject("params")?.optString("key")?.startsWith("jump.companion.") == true)) {
+            sendResponse(requestId, null, "Unavailable to remote sessions")
+            return
+        }
+        // Only Jump's own preview can request a screenshot from embedded PHP.
+        if (method == "JumpClient.CapturePreview") {
+            sendResponse(requestId, null, "Unavailable to remote sessions")
             return
         }
 

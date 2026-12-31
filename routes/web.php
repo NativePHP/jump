@@ -1,18 +1,28 @@
 <?php
 
 use App\NativeComponents\Builds;
+use App\NativeComponents\Companion;
 use App\NativeComponents\Docs;
 use App\NativeComponents\Home;
 use App\NativeComponents\Layouts\AppStackLayout;
-use App\NativeComponents\Layouts\JumpTabsLayout;
 use App\NativeComponents\Playground;
 use App\NativeComponents\Settings;
+use App\NativeComponents\SuperNativePreview;
 use App\NativeComponents\Videos;
 use Illuminate\Support\Facades\Route;
 
-// Jump shell: native bottom-tab chrome over the four top-level screens.
-Route::nativeGroup(JumpTabsLayout::class, function () {
-    Route::native('/', Home::class)->name('home');
+Route::native('/supernative', SuperNativePreview::class)->name('supernative.preview');
+
+Route::native('/companion', Companion::class)->name('companion');
+Route::native('/companion/callback/{callback}', Companion::class)->name('companion.callback');
+Route::native('/companion/{mode}/{uuid}', Companion::class)->name('companion.review');
+Route::native('/companion/{uuid}', Companion::class)->name('companion.app');
+Route::native('/jump/preview/{uuid}', Companion::class)->name('companion.preview');
+
+Route::native('/', Home::class)->name('home');
+
+// Preserve links from previous versions without showing the old tabs on Home.
+Route::nativeGroup(AppStackLayout::class, function () {
     Route::native('/builds', Builds::class)->name('builds');
     Route::native('/docs', Docs::class)->name('docs');
     // Everything under /docs/mobile/ is claimed as an Android app link (see
@@ -26,12 +36,6 @@ Route::nativeGroup(JumpTabsLayout::class, function () {
     // a link from the site and a tap on a search result dead-end on a 404.
     Route::native('/docs/mobile/{version}/{section}/{subsection}/{page}', Docs::class)->name('docs.page.nested');
     Route::native('/videos', Videos::class)->name('videos');
-});
-
-// Pushed detail screens: plain stack chrome with a native back chevron.
-// The playground is a single scrolling page of NativePHP API demos — each
-// card pairs the PHP snippet with a live example of that exact call.
-Route::nativeGroup(AppStackLayout::class, function () {
     Route::native('/settings', Settings::class)->name('settings');
     Route::native('/playground', Playground\Home::class)->name('playground');
 });

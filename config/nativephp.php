@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'jump_push' => env('JUMP_PUSH', false),
 
     /*
     |--------------------------------------------------------------------------
@@ -52,7 +53,7 @@ return [
     |
     */
 
-    'deeplink_scheme' => env('NATIVEPHP_DEEPLINK_SCHEME'),
+    'deeplink_scheme' => env('NATIVEPHP_DEEPLINK_SCHEME', 'jump'),
 
     /*
     |--------------------------------------------------------------------------
@@ -134,18 +135,13 @@ return [
     */
 
     'permissions' => [
-        // 'NSCameraUsageDescription' => 'Used to take a profile photo.',
-        // 'NSMicrophoneUsageDescription' => 'Used to record audio with your videos.',
-        // 'NSPhotoLibraryUsageDescription' => 'Used to select photos for your post.',
-
-        // Required by App Store static analysis (ITMS-90683): the geolocation
-        // plugin's binary references background-location APIs even though Jump
-        // never requests Always authorization.
-        'NSLocationWhenInUseUsageDescription' => 'Jump uses your location while the app is open to demo geolocation features.',
-        'NSLocationAlwaysAndWhenInUseUsageDescription' => 'Jump only uses your location while the app is open, to demo geolocation features. It does not track your location in the background.',
-
-        // The discovery plugin ships a generic string; Jump says what it does.
-        'NSLocalNetworkUsageDescription' => 'Jump discovers development servers running on your Wi-Fi network so you can connect without scanning a QR code.',
+        'NSCameraUsageDescription' => 'Scan a SuperNative preview code or take a photo in the app you’re previewing.',
+        'NSMicrophoneUsageDescription' => 'Record sound when you choose to capture video in a preview.',
+        'NSPhotoLibraryUsageDescription' => 'Choose a photo or video to use in your app preview.',
+        'NSFaceIDUsageDescription' => 'Use Face ID when a screen you’re previewing asks you to authenticate.',
+        'NSLocationWhenInUseUsageDescription' => 'Share your location with a preview when you use a location feature.',
+        'NSLocationAlwaysAndWhenInUseUsageDescription' => 'Jump uses your location for location features while you’re previewing an app.',
+        'NSLocalNetworkUsageDescription' => 'Find nearby development servers on your Wi-Fi network so you can connect to a local preview.',
     ],
 
     /*

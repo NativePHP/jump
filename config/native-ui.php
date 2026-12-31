@@ -108,6 +108,7 @@ return [
     'fonts' => [
         'default' => 'Inter-Regular',
         'accent' => 'Audiowide-Regular',
+        'editorial' => 'InstrumentSerif-Italic',
     ],
 
 ];

@@ -11,8 +11,11 @@
             <column class="w-full items-center justify-center gap-5 px-8 py-24">
                 <native:icon :ios="App\Icons\Ios::WifiSlash" :android="App\Icons\Android::WifiOff" :size="40" color="#475569" dark-color="#94A3B8"/>
                 <text class="text-base text-theme-on-surface-variant text-center">Unable to load videos. Check your connection.</text>
-                <pressable @press="reload">
-                    <row class="items-center px-6 py-3 bg-theme-primary rounded-xl">
+                <pressable :_press="$buttons->bind('reload')">
+                    <row class="items-center px-6 py-3 bg-theme-primary rounded-xl justify-center gap-2">
+                        @if ($buttons->loading('reload'))
+                            <activity-indicator size="sm" color="#FFFFFF" a11y-label="Loading videos"/>
+                        @endif
                         <text class="text-sm font-bold text-theme-on-primary">Retry</text>
                     </row>
                 </pressable>
