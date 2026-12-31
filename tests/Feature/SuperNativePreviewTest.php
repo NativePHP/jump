@@ -2152,3 +2152,14 @@ it('keeps record actions beside the tap target inside each spaced card', functio
         ->and(array_column($cards[0]['children'], 'type'))->toBe(['pressable', 'record_menu'])
         ->and($cards[0]['children'][0]['children'])->toBe([]);
 });
+
+test('workspace controls use the validated project tint and release it on exit', function (string $platform) {
+    $shell = \Native\Mobile\UI\Theme::all();
+    $data = jumpPreviewSnapshot();
+    $data['designControls'] = true;
+    $data['theme']['light']['primary'] = '#175844';
+    $frames = Http::sequence()->push($data)->push('', 410);
+    $preview = liveJumpPreview(Http::response([]), frames: $frames, platform: $platform);
+    $preview->assertNativeCalled('NativeUI.Theme.Set', fn ($p) => $p['light']['primary'] === '#175844');
+    $preview->firePoll('refreshPreview')->assertNativeCalled('NativeUI.Theme.Set', fn ($p) => $p === $shell);
+})->with(['ios', 'android']);

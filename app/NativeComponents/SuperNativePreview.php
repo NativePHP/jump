@@ -685,7 +685,10 @@ final class SuperNativePreview extends NativeComponent
             $this->snapshot = $data;
             $imported = empty($data['live']) && empty($data['auth']) && (isset($data['nativeTheme']) || array_column($data['screens'], 'native_frames'));
             $palette = $this->previewData();
-            $this->applyNativePalette($imported ? ImportedTheme::resolve($this->appearanceOverride ? SuperNativeRenderer::validate($palette) : $colors, $palette['nativeTheme'] ?? null) : []);
+            $controls = ($data['designControls'] ?? false) === true ? $colors : [];
+            $this->applyNativePalette($imported
+                ? ImportedTheme::resolve($this->appearanceOverride ? SuperNativeRenderer::validate($palette) : $colors, $palette['nativeTheme'] ?? null)
+                : $controls);
             $this->unchanged = 0;
             $this->etag = self::revision($response);
             if ($this->pages && ! $this->etag) {

@@ -64,8 +64,17 @@ final class SuperNativeRenderer
 
     private bool $sample;
 
+    private array $pressFeedback;
+
     private function __construct(array $data, ?SuperNativeLive $frame = null)
     {
+        // Accept named presets only. NativePHP handles touch cancellation and release locally.
+        $this->pressFeedback = match ($data['pressFeedback'] ?? null) {
+            'Scale' => ['press-scale' => 0.96],
+            'Fade' => ['press-opacity' => 0.65],
+            'Lift' => ['press-translate-y' => -2],
+            default => [],
+        };
         $this->sample = ! ($data['live'] ?? false);
         $screens = $data['screens'] ?? null;
         if (($data['version'] ?? null) !== 1 || (array_key_exists('live', $data) && ! is_bool($data['live']))
@@ -951,6 +960,9 @@ final class SuperNativeRenderer
             }
             $attrs = ['class' => $class] + array_intersect_key($input, ['a11y-label' => true, 'a11y-hint' => true]);
             $attrs += $rowAttrs;
+            if ($kind === 'pressable') {
+                $attrs += $this->pressFeedback;
+            }
             if ($drag) {
                 $attrs['translate-x'] = $drag;
                 $attrs['rotate'] = $drag->interpolate([-300, 300], [-15, 15]);

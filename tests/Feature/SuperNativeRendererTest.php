@@ -447,3 +447,12 @@ it('keeps emphasis within a single wrapping label and ignores unsafe style range
         ->and($render([[0, 333, 'bold']])['props']['text'])->toBe('Zoë replied')
         ->and($render([[0, 3, 'bold bg-black']])['props']['text'])->toBe('Zoë replied');
 });
+
+it('passes only known press effects to native actions', function ($preset, $expected) {
+    $this->preview['pressFeedback'] = $preset;
+    SuperNativeRenderer::validate($this->preview);
+    $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s1'))->toArray(new CallbackRegistry);
+    $button = $tree['children'][0]['children'][0]['children'][0];
+    expect($button['type'])->toBe('pressable')
+        ->and(array_intersect_key($button['props'] ?? [], array_flip(['press-scale', 'press-opacity', 'press-translate-y'])))->toEqual($expected);
+})->with([['Scale', ['press-scale' => 0.96]], ['Lift', ['press-translate-y' => -2]], ['Fade', ['press-opacity' => 0.65]], ['None', []], [['press-opacity' => -42], []]]);
