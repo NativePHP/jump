@@ -4,6 +4,12 @@ Use My apps on the launcher to link a verified SuperNative owner or administrato
 
 Dictate uses the operating system speech service. The transcript is editable and requires review before work begins. Type instead when dictation is unavailable. The design preview, saved versions and the mobile builder use the same project UUID. The guest live QR flow remains separate for changes to real data.
 
+## Phone details
+
+When Jump scans a project's QR code, it tells SuperNative what kind of phone it is: the platform, OS version, model, whether it's a simulator and the Jump version. The project shows it as, for example, "Pixel 9, Android 16". `App\Support\PhoneDetails` picks these fields. It never sends the phone's name, because that can include the owner's. A detail that can't be read is left out, and the preview starts either way.
+
+iPhones report a hardware code such as `iPhone18,1`, which the builder turns into a name. New iPhones therefore don't need a Jump update.
+
 ## Builds
 
 Leave `JUMP_PUSH=false` until push credentials are available. The Firebase package is installed but intentionally unregistered in these builds. This allows both platform builds to run without Firebase files. The native plugin manifest includes speech permissions and the local bridge excludes companion secrets, notification calls and dictation from LAN sessions.
