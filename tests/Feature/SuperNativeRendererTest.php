@@ -1,6 +1,7 @@
 <?php
 
 use App\Support\ImportedElement;
+use App\Support\ImportedTheme;
 use App\Support\NativeFrame;
 use App\Support\SuperNativeControls;
 use App\Support\SuperNativeLive;
@@ -392,17 +393,17 @@ it('isolates imported focus chains and explains unavailable actions', function (
 });
 
 it('validates native theme aliases and geometry before bridge delivery', function () {
-    $tokens = \App\Support\ImportedTheme::resolve([], ['light' => ['outline' => '#9A9078'], 'radius-md' => 12, 'fonts' => ['headline' => 'ArchivoNarrow-Bold', 'default' => '../secret'], 'font-lg' => 99999]);
+    $tokens = ImportedTheme::resolve([], ['light' => ['outline' => '#9A9078'], 'radius-md' => 12, 'fonts' => ['headline' => 'ArchivoNarrow-Bold', 'default' => '../secret'], 'font-lg' => 99999]);
     expect($tokens)->toBe(['light' => ['outline' => '#9A9078'], 'radius-md' => 12, 'fonts' => ['headline' => 'ArchivoNarrow-Bold']]);
 });
 
 it('restricts imported preview events and never keeps signature payloads', function () {
-    $valid = new \App\Support\NativeFrame;
-    expect($valid->valid(['type'=>'button','preview'=>'purchase']))->toBeTrue()
-        ->and($valid->valid(['type'=>'button','preview'=>'runCode']))->toBeFalse()
-        ->and($valid->valid(['type'=>'button','preview'=>'checkout','to'=>'/s1']))->toBeFalse()
-        ->and($valid->valid(['type'=>'text','preview'=>'signature']))->toBeFalse();
-    $state = \App\Support\ImportedElement::update(['type'=>'signature_pad','preview'=>'signature'], [], 0, 'private signature data');
+    $valid = new NativeFrame;
+    expect($valid->valid(['type' => 'button', 'preview' => 'purchase']))->toBeTrue()
+        ->and($valid->valid(['type' => 'button', 'preview' => 'runCode']))->toBeFalse()
+        ->and($valid->valid(['type' => 'button', 'preview' => 'checkout', 'to' => '/s1']))->toBeFalse()
+        ->and($valid->valid(['type' => 'text', 'preview' => 'signature']))->toBeFalse();
+    $state = ImportedElement::update(['type' => 'signature_pad', 'preview' => 'signature'], [], 0, 'private signature data');
     expect($state['signed'])->toBeTrue()->and(json_encode($state))->not->toContain('private signature data');
 });
 
@@ -450,9 +451,28 @@ it('keeps emphasis within a single wrapping label and ignores unsafe style range
 
 it('passes only known press effects to native actions', function ($preset, $expected) {
     $this->preview['pressFeedback'] = $preset;
+    $this->preview += ['pressSize' => 91, 'pressOffset' => 5, 'pressAlpha' => -20];
     SuperNativeRenderer::validate($this->preview);
     $tree = Collector::capture(fn () => SuperNativeRenderer::render($this->preview, '/s1'))->toArray(new CallbackRegistry);
     $button = $tree['children'][0]['children'][0]['children'][0];
     expect($button['type'])->toBe('pressable')
         ->and(array_intersect_key($button['props'] ?? [], array_flip(['press-scale', 'press-opacity', 'press-translate-y'])))->toEqual($expected);
-})->with([['Scale', ['press-scale' => 0.96]], ['Lift', ['press-translate-y' => -2]], ['Fade', ['press-opacity' => 0.65]], ['None', []], [['press-opacity' => -42], []]]);
+})->with([['Scale', ['press-scale' => 0.96]], ['Lift', ['press-translate-y' => -2]], ['Fade', ['press-opacity' => 0.65]], ['Pop', ['press-scale' => 1.05]], ['Sink', ['press-scale' => 0.97, 'press-opacity' => 0.85, 'press-translate-y' => 3]], ['Custom', ['press-scale' => 0.91, 'press-opacity' => 1, 'press-translate-y' => 5]], ['None', []], [['press-opacity' => -42], []]]);
+
+it('stages list siblings once and protects authored motion and disabled screens', function () {
+    $row = ['type' => 'row', 'attrs' => [], 'children' => []];
+    $nodes = [['type' => 'column', 'children' => [$row, $row, $row + ['motion' => ['ref' => 'manual']]]]];
+    $apply = new ReflectionMethod(SuperNativeRenderer::class, 'animateRows');
+    $remaining = 10;
+    $apply->invokeArgs(null, [&$nodes, ['listEntry' => 'Zoom', 'stagger' => 55], true, &$remaining]);
+    $rows = $nodes[0]['children'];
+    expect($rows[0]['motion']['scale'])->toBe(0.88)
+        ->and($rows[1]['motion']['animate-delay'])->toBe(55)
+        ->and($rows[2]['motion'])->toBe(['ref' => 'manual']);
+    $this->preview['screens'][0]['nodes'] = [['type' => 'column', 'attrs' => [], 'children' => [$row, $row]]];
+    foreach (['Rise', 'Off'] as $mode) {
+        $data = $this->preview + ['listEntry' => $mode];
+        $tree = Collector::capture(fn () => SuperNativeRenderer::render($data, '/s1', null, false, ['entering' => true]))->toArray(new CallbackRegistry);
+        expect(str_contains(json_encode($tree), 'animate-delay'))->toBe($mode !== 'Off');
+    }
+});

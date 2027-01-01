@@ -70,10 +70,15 @@ final class SuperNativePreview extends NativeComponent
     private ?string $etag = null;
 
     private ?array $snapshot = null;
+
     private ?SuperNativePages $pages = null;
+
     private ?string $pageRequest = null;
+
     private ?string $pageRead = null;
+
     private ?string $prefetched = null;
+
     private int $pageDeadline = 0;
 
     private array $nativePalette = [];
@@ -83,10 +88,15 @@ final class SuperNativePreview extends NativeComponent
     private array $previewValues = [];
 
     private array $drafts = [];
+
     private ?int $menuRow = null;
+
     private bool $confirmDelete = false;
+
     private array $pluginState = [];
+
     private int $previewTick = 0;
+
     private ?string $appearanceOverride = null;
 
     private ?SuperNativeGestures $gestures = null;
@@ -170,6 +180,12 @@ final class SuperNativePreview extends NativeComponent
 
     private bool $writeBlocked = false;
 
+    private ?string $motionPath = null;
+
+    private bool $saveEntrance = false;
+
+    private ?string $saveAlert = null;
+
     private int $savedUntil = 0;
 
     private bool $toolsOpen = false;
@@ -199,9 +215,14 @@ final class SuperNativePreview extends NativeComponent
                     }
                 }
             }
-            foreach (['pressFeedback', 'tapFeedback', 'saveNotice'] as $setting) {
+            foreach (['pressFeedback', 'tapFeedback', 'saveNotice', 'alertStyle', 'listEntry', 'loadEffect', 'saveEffect', 'sharedPhoto'] as $setting) {
                 if (is_string($local[$setting] ?? null)) {
                     $data[$setting] = $local[$setting];
+                }
+            }
+            foreach (['pressSize', 'pressAlpha', 'pressOffset', 'stagger'] as $key) {
+                if (is_int($local[$key] ?? null)) {
+                    $data[$key] = $local[$key];
                 }
             }
             foreach (['light', 'dark'] as $mode) {
@@ -223,6 +244,7 @@ final class SuperNativePreview extends NativeComponent
                 }
             }
         }
+
         return $data;
     }
 
@@ -521,6 +543,7 @@ final class SuperNativePreview extends NativeComponent
         $etag = $this->etag;
         $read = static function () use ($token, $etag, $path): array {
             $response = self::request($token)->withHeaders(['X-Jump-Pages' => '1', 'X-Jump-Page' => $path, 'If-Match' => $etag])->get(self::BASE.'/relay');
+
             return [$response->status(), $response->ok() ? $response->body() : ''];
         };
         try {
@@ -541,11 +564,13 @@ final class SuperNativePreview extends NativeComponent
         $this->pageRead = $this->pageRequest = null;
         if ($this->expires <= time() || in_array($status, [401, 403, 410], true)) {
             $this->endPreview();
+
             return;
         }
         if ($status === 412) {
             $this->etag = null;
             $this->nextRelay = 0;
+
             return;
         }
         if ($status === 200 && strlen($body) <= self::LIMIT) {
@@ -557,6 +582,7 @@ final class SuperNativePreview extends NativeComponent
                 } else {
                     $this->pages->trim($this->snapshot, $this->current, $this->history ? end($this->history) : null);
                 }
+
                 return;
             } catch (Throwable) {
                 // Never display partially validated markup.
@@ -579,7 +605,7 @@ final class SuperNativePreview extends NativeComponent
         if (! $this->backgrounded && ! $this->toolsOpen && isset($this->snapshot['appearance'])) {
             $this->previewTick++;
             $this->pluginState['elapsed'] ??= 0;
-            $this->pluginState['playing'] ??= !in_array('play', ImportedPlugins::actions($this->currentScreen()['nodes'] ?? []), true);
+            $this->pluginState['playing'] ??= ! in_array('play', ImportedPlugins::actions($this->currentScreen()['nodes'] ?? []), true);
             if ($this->pluginState['playing']) {
                 $this->pluginState['elapsed'] = ($this->pluginState['elapsed'] ?? 0) + 1;
             }
@@ -717,7 +743,7 @@ final class SuperNativePreview extends NativeComponent
             $this->unchanged = 0;
             $this->etag = self::revision($response);
             if ($this->pages && ! $this->etag) {
-                throw new \InvalidArgumentException('Missing page revision.');
+                throw new InvalidArgumentException('Missing page revision.');
             }
             if ($initialSnapshot || $previousTag !== $this->etag) {
                 $this->pluginState = [];
@@ -805,25 +831,25 @@ final class SuperNativePreview extends NativeComponent
     /** Local preview only. Resolve the current frame again before accepting an event. */
     public function pluginPreview(string $revision, int $index): void
     {
-        if (!isset($this->snapshot['appearance']) || $this->expires <= time() || $this->frame || !empty($this->snapshot['live'])
-            || !empty($this->snapshot['auth']) || $this->updating || $this->readError || $this->liveOpen || $this->commentTarget
-            || !($screen = $this->currentScreen()) || (new SuperNativeControls($screen))->revision !== $revision) {
+        if (! isset($this->snapshot['appearance']) || $this->expires <= time() || $this->frame || ! empty($this->snapshot['live'])
+            || ! empty($this->snapshot['auth']) || $this->updating || $this->readError || $this->liveOpen || $this->commentTarget
+            || ! ($screen = $this->currentScreen()) || (new SuperNativeControls($screen))->revision !== $revision) {
             return;
         }
         $state = &$this->pluginState;
         switch (ImportedPlugins::actions($screen['nodes'])[$index] ?? '') {
             case 'play':
             case 'pause':
-                $state['playing'] = !($state['playing'] ?? !in_array('play', ImportedPlugins::actions($screen['nodes']), true));
+                $state['playing'] = ! ($state['playing'] ?? ! in_array('play', ImportedPlugins::actions($screen['nodes']), true));
                 break;
             case 'restart':
                 $state['elapsed'] = 0;
                 break;
             case 'flip':
-                $state['rear'] = !($state['rear'] ?? false);
+                $state['rear'] = ! ($state['rear'] ?? false);
                 break;
             case 'mirror':
-                $state['mirror'] = !($state['mirror'] ?? false);
+                $state['mirror'] = ! ($state['mirror'] ?? false);
                 break;
             case 'hide-row':
                 if (isset($state['hidden'][$index])) {
@@ -901,6 +927,10 @@ final class SuperNativePreview extends NativeComponent
 
     public function go(string $destination, ?string $transition = null): void
     {
+        if ($this->saveAlert !== null) {
+            return;
+        }
+
         if (! $this->snapshot || time() >= $this->expires) {
             $this->endPreview();
 
@@ -1109,13 +1139,24 @@ final class SuperNativePreview extends NativeComponent
         }
     }
 
+    public function dismissSaveAlert(): void
+    {
+        $this->saveAlert = null;
+    }
+
     private function showSaved(): void
     {
         $this->savedUntil = time() + 5;
         if (! $this->toolsOpen) {
             $this->vibrateForInteraction(true);
             if (($this->previewData()['saveNotice'] ?? null) === 'alert') {
-                Dialog::alert('Saved', 'Your changes were saved.', ['OK'])->show();
+                $style = $this->previewData()['alertStyle'] ?? 'system';
+                if (in_array($style, ['app', 'accent'], true)) {
+                    $this->saveAlert = $style;
+                    $this->saveEntrance = true;
+                } else {
+                    Dialog::alert('Saved', 'Your changes were saved.', ['OK'])->show();
+                }
             } else {
                 Dialog::toast('Saved');
             }
@@ -1172,10 +1213,12 @@ final class SuperNativePreview extends NativeComponent
             if ($operation === 'menu') {
                 $this->menuRow = $this->menuRow === $index ? null : $index;
                 $this->confirmDelete = false;
+
                 return;
             }
             if ($operation === 'confirm') {
                 $this->confirmDelete = true;
+
                 return;
             }
             if ($operation === 'remove') {
@@ -1186,6 +1229,7 @@ final class SuperNativePreview extends NativeComponent
                 SuperNativeDrafts::save($this->snapshot, $this->drafts);
                 $this->menuRow = null;
                 $this->confirmDelete = false;
+
                 return;
             }
         }
@@ -1705,6 +1749,7 @@ final class SuperNativePreview extends NativeComponent
         $this->closeLive();
         $this->frame = $this->readError = null;
         $this->savedUntil = 0;
+        $this->saveAlert = null;
         $this->sendingComment = false;
         $this->closeComment();
         $this->sentUntil = 0;
@@ -1817,18 +1862,25 @@ final class SuperNativePreview extends NativeComponent
         $bar = $this->needsAuth() || $this->readError ? null : ($this->currentScreen()['nodes'][0]['top_bar'] ?? null);
 
         $data = $this->previewData();
-        if (($data['designControls'] ?? false) && !isset($data['nativeTheme']) && ($data['theme'] ?? []) !== $this->nativePalette) {
+        if (($data['designControls'] ?? false) && ! isset($data['nativeTheme']) && ($data['theme'] ?? []) !== $this->nativePalette) {
             $this->applyNativePalette(SuperNativeRenderer::validate($data));
         }
 
+        $loading = $this->navigationRead !== null || ($this->pages && ! $this->readError && isset($this->currentScreen()['deferred']));
+        $ready = ! $loading && ! $this->needsAuth() && ! $this->readError && $this->snapshot;
+        $enter = $ready && $this->motionPath !== $this->current && ($data['listEntry'] ?? '') !== 'Off';
+        $this->motionPath = $ready ? $this->current : null;
+        $success = $this->saveEntrance && $this->saveAlert && ($data['saveEffect'] ?? '') !== 'Off';
+        $this->saveEntrance = false;
+
         return view($this->snapshot === null ? 'native.supernative-status' : 'native.supernative', [
             'connecting' => $this->token !== null,
-            'loadingScreen' => $this->navigationRead !== null || ($this->pages && !$this->readError && isset($this->currentScreen()['deferred'])),
+            'loadingScreen' => $loading, 'entering' => $enter, 'success' => $success,
             'nativeBar' => $bar,
             'toolsOpen' => $this->toolsOpen,
             ...$this->authView(),
             'photoPath' => $this->photoPath, 'photoBusy' => $this->photoBusy(),
-            'data' => $data, 'path' => $this->current, 'previewValues' => $this->previewValues + ['drafts' => $this->drafts, 'menuRow' => $this->menuRow, 'confirmDelete' => $this->confirmDelete, 'previewTick' => $this->previewTick, 'plugins' => $this->pluginState],
+            'data' => $data, 'path' => $this->current, 'previewValues' => $this->previewValues + ['entering' => $enter, 'drafts' => $this->drafts, 'menuRow' => $this->menuRow, 'confirmDelete' => $this->confirmDelete, 'previewTick' => $this->previewTick, 'plugins' => $this->pluginState],
             'previewGestures' => $this->gestures ??= new SuperNativeGestures,
             'updating' => $this->updating, 'screenName' => $this->screenName(), 'sendingComment' => $this->sendingComment,
             'showEditProgress' => $this->updating && ! $this->editProgressHidden && ! $this->commentTarget
@@ -1844,6 +1896,7 @@ final class SuperNativePreview extends NativeComponent
             'frame' => $this->frame, 'liveOpen' => $this->liveOpen, 'readError' => $this->readError,
             'editing' => $this->editing, 'inputs' => $this->inputs, 'review' => $this->review,
             'writeError' => $this->writeError, 'writeBlocked' => $this->writeBlocked,
+            'saveAlert' => $this->saveAlert,
             'saved' => $this->savedUntil > time(),
         ]);
     }

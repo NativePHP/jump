@@ -2179,6 +2179,14 @@ test('live save feedback waits for a confirmed successful write', function (stri
         ->assertNativeCalled('Dialog.Alert', fn ($alert) => $alert['title'] === 'Saved');
 })->with(['ios', 'android']);
 
+it('shows and dismisses a themed save alert after success', function (string $platform, string $style) {
+    $snapshot = liveJumpSnapshot() + ['saveNotice' => 'alert', 'alertStyle' => $style];
+    liveJumpPreview(Http::response(liveJumpScreen()), frames: Http::response($snapshot), platform: $platform)
+        ->call('go', 'action:24')->assertDontSee('Your changes were saved.')
+        ->tap('Delete')->wait()->assertNativeNotCalled('Dialog.Alert')
+        ->assertSee('Your changes were saved.')->tap('OK')->assertDontSee('Your changes were saved.');
+})->with(['ios', 'android'])->with(['app', 'accent']);
+
 it('restores app tabs after leaving a screen with a classic override', function () {
     $snapshot = jumpPreviewSnapshot();
     $snapshot['ios'] = ['tab_bar' => 'glass'];

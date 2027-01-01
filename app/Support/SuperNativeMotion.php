@@ -95,6 +95,9 @@ final class SuperNativeMotion
         if ($back) {
             [$from, $to] = [$to, $from];
         }
+        if (($from['sharedPhoto'] ?? '') === 'Off' || ($to['sharedPhoto'] ?? '') === 'Off') {
+            return false;
+        }
         $photos = self::photos($from['nodes'] ?? [], $to['path'] ?? '');
 
         return $photos && array_intersect($photos, self::photos($to['nodes'] ?? [])) !== [];
@@ -139,6 +142,9 @@ final class SuperNativeMotion
             return;
         }
         $effect = Transition::tryFrom($override ?? '');
+        if ($effect === Transition::Morph && (($from['sharedPhoto'] ?? '') === 'Off' || ($to['sharedPhoto'] ?? '') === 'Off')) {
+            $effect = Transition::Fade;
+        }
         if ($effect === null && self::paired($from, $to, $back)) {
             $effect = Transition::Morph;
         }

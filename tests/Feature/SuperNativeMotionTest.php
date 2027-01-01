@@ -32,7 +32,9 @@ it('keeps press feedback and pairs only matched photos on that route and its rev
         ->and($button['children'][0]['props']['ref'])->toBe('sn-photo-lake')
         ->and(SuperNativeMotion::paired($a, $b, false))->toBeTrue()
         ->and(SuperNativeMotion::paired($b, $a, true))->toBeTrue()
-        ->and(SuperNativeMotion::paired($b, $a, false))->toBeFalse();
+        ->and(SuperNativeMotion::paired($b, $a, false))->toBeFalse()
+        ->and(SuperNativeMotion::paired($a, $b + ['sharedPhoto' => 'Off'], false))->toBeFalse()
+        ->and(SuperNativeMotion::paired($b, $a + ['sharedPhoto' => 'Off'], true))->toBeFalse();
     $b['nodes'][0]['motion']['ref'] = 'sn-photo-other';
     expect(SuperNativeMotion::paired($a, $b, false))->toBeFalse();
 });

@@ -68,8 +68,16 @@ final class SuperNativeRenderer
 
     private function __construct(array $data, ?SuperNativeLive $frame = null)
     {
-        // Accept named presets only. NativePHP handles touch cancellation and release locally.
+        // Only bounded numeric values reach native gestures.
+        $amount = static fn (string $key, int $min, int $max, int $fallback): int => is_int($data[$key] ?? null) && $data[$key] >= $min && $data[$key] <= $max ? $data[$key] : $fallback;
         $this->pressFeedback = match ($data['pressFeedback'] ?? null) {
+            'Custom' => [
+                'press-scale' => $amount('pressSize', 80, 115, 96) / 100,
+                'press-opacity' => $amount('pressAlpha', 30, 100, 100) / 100,
+                'press-translate-y' => $amount('pressOffset', -12, 12, 0),
+            ],
+            'Pop' => ['press-scale' => 1.05],
+            'Sink' => ['press-scale' => 0.97, 'press-opacity' => 0.85, 'press-translate-y' => 3],
             'Scale' => ['press-scale' => 0.96],
             'Fade' => ['press-opacity' => 0.65],
             'Lift' => ['press-translate-y' => -2],
@@ -263,12 +271,49 @@ final class SuperNativeRenderer
             Collector::leaf('top_bar', ['title' => $screen['name'], 'display-mode' => 'inline', 'back' => $back]);
         }
         Collector::open('column', ['native-key' => 'preview-'.substr($path, 1), 'class' => 'w-full flex-1 px-5 pt-4 gap-4', 'ref' => 'live-skeleton', 'a11y-label' => 'Loading screen']);
-        foreach (['w-full h-40', 'w-2/3 h-6', 'w-full h-4', 'w-1/2 h-4'] as $size) {
-            Collector::open('column', ['class' => $renderer->classes($size.' rounded-xl bg-theme-on-surface/10')]);
+        foreach (['w-full h-40', 'w-2/3 h-6', 'w-full h-4', 'w-1/2 h-4'] as $index => $size) {
+            $pulse = ($data['loadEffect'] ?? '') === 'Still' ? [] : ['opacity' => 0.35, 'animate-loop' => true, 'animate-duration' => 700, 'animate-delay' => $index * 65];
+            Collector::open('column', $pulse + ['class' => $renderer->classes($size.' rounded-xl bg-theme-on-surface/10')]);
             Collector::close();
         }
         Collector::close();
         $renderer->tabs($data, $screen, $path);
+    }
+
+    /** Only decorate repeated siblings, after validation. Leave authored motion intact. */
+    private static function animateRows(array &$nodes, array $data, bool $enter, int &$remaining): void
+    {
+        foreach ($nodes as &$group) {
+            if (! $remaining) {
+                return;
+            }
+            if (empty($group['children']) || isset($group['motion']) || isset($group['gestures'])) {
+                continue;
+            }
+            if (in_array($group['type'], ['column', 'scroll_view'], true)) {
+                $rows = array_filter($group['children'], static fn ($item) => in_array($item['type'], ['row', 'pressable', 'column'], true) && ! isset($item['motion']) && ! isset($item['gestures']) && ! isset($item['top_bar']));
+                $shape = static fn (array $item): string => $item['type'].':'.implode(',', array_column($item['children'] ?? [], 'type'));
+                $counts = array_count_values(array_map($shape, $rows));
+                $index = 0;
+                foreach ($rows as $key => $row) {
+                    if ($counts[$shape($row)] < 2) {
+                        continue;
+                    }
+                    $effect = $data['listEntry'] ?? 'Rise';
+                    $group['children'][$key]['motion'] = [
+                        'opacity' => $enter ? 0.25 : 1,
+                        'translate-y' => $enter && $effect === 'Rise' ? 14 : 0,
+                        'scale' => $enter && $effect === 'Zoom' ? 0.88 : 1,
+                        'animate-duration' => 260, 'animate-easing' => 'ease-out',
+                        'animate-delay' => $index++ * max(0, min(100, (int) ($data['stagger'] ?? 45))),
+                    ];
+                    if (! --$remaining) {
+                        return;
+                    }
+                }
+            }
+            self::animateRows($group['children'], $data, $enter, $remaining);
+        }
     }
 
     /** Native stack coordination requires the actual stack at the root of an iOS frame. */
@@ -321,9 +366,9 @@ final class SuperNativeRenderer
 
             return;
         }
-        if (!$frame && empty($data['live']) && empty($data['auth']) && isset($data['appearance'])) {
+        if (! $frame && empty($data['live']) && empty($data['auth']) && isset($data['appearance'])) {
             $renderer->plugins = $values['plugins'] ?? [];
-            $renderer->plugins['playing'] ??= !in_array('play', ImportedPlugins::actions($screen['nodes']), true);
+            $renderer->plugins['playing'] ??= ! in_array('play', ImportedPlugins::actions($screen['nodes']), true);
             $screen['nodes'] = ImportedPlugins::decorate($screen['nodes'], $renderer->plugins);
         }
         $revision = $renderer->controls->revision;
@@ -342,6 +387,10 @@ final class SuperNativeRenderer
         $nodes = $screen['nodes'];
         if (! $frame && empty($data['live']) && empty($data['auth']) && ! empty($data['library']) && isset($values['drafts']['library'])) {
             $nodes = SuperNativeLibrary::expand($nodes, $values['drafts'], $data['library']);
+        }
+        if (isset($values['entering']) && ($data['listEntry'] ?? '') !== 'Off') {
+            $remaining = 10;
+            self::animateRows($nodes, $data, $values['entering'], $remaining);
         }
         // Only the first root row can represent system chrome. Replace its
         // v1 fallback in place, outside both the scroll view and content box.
@@ -879,8 +928,11 @@ final class SuperNativeRenderer
     }
 
     private ?int $menuRow = null;
+
     private bool $confirmDelete = false;
+
     private array $plugins = [];
+
     private int $tick = 0;
 
     private function nodes(array $nodes, bool $root = true, bool $backdrop = false, ?SharedValue $drag = null, array $rowAttrs = []): void
@@ -902,6 +954,7 @@ final class SuperNativeRenderer
                     Collector::close();
                 }
                 Collector::close();
+
                 continue;
             }
             $transition = $node['transition'] ?? null;
@@ -1192,7 +1245,7 @@ final class SuperNativeRenderer
         foreach ($ranges as $range) {
             if (! is_array($range) || ! array_is_list($range) || count($range) !== 3
                 || ! is_int($range[0]) || ! is_int($range[1]) || $range[0] < $end
-                || $range[1] < 1 || $range[0] + $range[1] > mb_strlen($text)
+                || $range[1] < 1 || mb_strlen($text) < $range[0] + $range[1]
                 || ! in_array($range[2], ['medium', 'semibold', 'bold', 'extrabold'], true)) {
                 return false;
             }
