@@ -2178,3 +2178,16 @@ test('live save feedback waits for a confirmed successful write', function (stri
     $preview->tap('Delete')->wait()->assertNativeCalledTimes('Device.Vibrate', 1)
         ->assertNativeCalled('Dialog.Alert', fn ($alert) => $alert['title'] === 'Saved');
 })->with(['ios', 'android']);
+
+it('restores app tabs after leaving a screen with a classic override', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['ios'] = ['tab_bar' => 'glass'];
+    $snapshot['screens'][0]['designOverrides'] = ['ios' => ['tab_bar' => 'solid'], 'home' => '/s2'];
+    $snapshot['screens'][0]['tabs'] = $snapshot['screens'][1]['tabs'] = [
+        ['url' => '/s1', 'label' => 'Events', 'icon' => 'home', 'ios' => 'house.fill'],
+        ['url' => '/s2', 'label' => 'Details', 'icon' => 'star', 'ios' => 'star.fill'],
+    ];
+    $preview = liveJumpPreview(Http::sequence(), frames: Http::response($snapshot), platform: 'ios');
+    $preview->assertMissingElement('native_root_tabs')->tap('Details')
+        ->assertElement('native_root_tabs')->tap('sn-s1')->assertMissingElement('native_root_tabs');
+});

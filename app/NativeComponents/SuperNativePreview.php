@@ -188,6 +188,31 @@ final class SuperNativePreview extends NativeComponent
     private function previewData(): ?array
     {
         $data = $this->snapshot;
+        // Derive each frame from the original snapshot. Never merge navigation or action data.
+        $local = $this->currentScreen()['designOverrides'] ?? [];
+        if ($data && is_array($local)) {
+            foreach (['ios' => ['tab_bar', 'header'], 'android' => ['style']] as $os => $parts) {
+                foreach ($parts as $part) {
+                    $style = $local[$os][$part] ?? null;
+                    if (in_array($style, $os === 'ios' ? ['glass', 'solid'] : ['classic', 'm3'], true)) {
+                        $data[$os][$part] = $style;
+                    }
+                }
+            }
+            foreach (['pressFeedback', 'tapFeedback', 'saveNotice'] as $setting) {
+                if (is_string($local[$setting] ?? null)) {
+                    $data[$setting] = $local[$setting];
+                }
+            }
+            foreach (['light', 'dark'] as $mode) {
+                foreach (array_keys((array) ($data['theme'][$mode] ?? [])) as $key) {
+                    $color = $local['theme'][$mode][$key] ?? null;
+                    if (is_string($color) && preg_match('/^#[a-fA-F0-9]{6}$/D', $color)) {
+                        $data['theme'][$mode][$key] = $color;
+                    }
+                }
+            }
+        }
         if (isset($data['appearance'])) {
             $mode = $data['appearance'] = $this->appearanceOverride ?? $data['appearance'];
             if (in_array($mode, ['light', 'dark'], true)) {
@@ -1078,7 +1103,7 @@ final class SuperNativePreview extends NativeComponent
 
     private function vibrateForInteraction(bool $saving): void
     {
-        $mode = $this->snapshot['tapFeedback'] ?? null;
+        $mode = $this->previewData()['tapFeedback'] ?? null;
         if ($mode === 'navigationAndSaves' || (! $saving && $mode === 'navigation')) {
             rescue(static fn () => Device::vibrate(), false, report: false);
         }
@@ -1089,7 +1114,7 @@ final class SuperNativePreview extends NativeComponent
         $this->savedUntil = time() + 5;
         if (! $this->toolsOpen) {
             $this->vibrateForInteraction(true);
-            if (($this->snapshot['saveNotice'] ?? null) === 'alert') {
+            if (($this->previewData()['saveNotice'] ?? null) === 'alert') {
                 Dialog::alert('Saved', 'Your changes were saved.', ['OK'])->show();
             } else {
                 Dialog::toast('Saved');
@@ -1791,6 +1816,11 @@ final class SuperNativePreview extends NativeComponent
     {
         $bar = $this->needsAuth() || $this->readError ? null : ($this->currentScreen()['nodes'][0]['top_bar'] ?? null);
 
+        $data = $this->previewData();
+        if (($data['designControls'] ?? false) && !isset($data['nativeTheme']) && ($data['theme'] ?? []) !== $this->nativePalette) {
+            $this->applyNativePalette(SuperNativeRenderer::validate($data));
+        }
+
         return view($this->snapshot === null ? 'native.supernative-status' : 'native.supernative', [
             'connecting' => $this->token !== null,
             'loadingScreen' => $this->navigationRead !== null || ($this->pages && !$this->readError && isset($this->currentScreen()['deferred'])),
@@ -1798,7 +1828,7 @@ final class SuperNativePreview extends NativeComponent
             'toolsOpen' => $this->toolsOpen,
             ...$this->authView(),
             'photoPath' => $this->photoPath, 'photoBusy' => $this->photoBusy(),
-            'data' => $this->previewData(), 'path' => $this->current, 'previewValues' => $this->previewValues + ['drafts' => $this->drafts, 'menuRow' => $this->menuRow, 'confirmDelete' => $this->confirmDelete, 'previewTick' => $this->previewTick, 'plugins' => $this->pluginState],
+            'data' => $data, 'path' => $this->current, 'previewValues' => $this->previewValues + ['drafts' => $this->drafts, 'menuRow' => $this->menuRow, 'confirmDelete' => $this->confirmDelete, 'previewTick' => $this->previewTick, 'plugins' => $this->pluginState],
             'previewGestures' => $this->gestures ??= new SuperNativeGestures,
             'updating' => $this->updating, 'screenName' => $this->screenName(), 'sendingComment' => $this->sendingComment,
             'showEditProgress' => $this->updating && ! $this->editProgressHidden && ! $this->commentTarget
