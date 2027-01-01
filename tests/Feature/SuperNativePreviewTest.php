@@ -2152,3 +2152,50 @@ it('keeps record actions beside the tap target inside each spaced card', functio
         ->and(array_column($cards[0]['children'], 'type'))->toBe(['pressable', 'record_menu'])
         ->and($cards[0]['children'][0]['children'])->toBe([]);
 });
+
+test('workspace controls use the validated project tint and release it on exit', function (string $platform) {
+    $shell = \Native\Mobile\UI\Theme::all();
+    $data = jumpPreviewSnapshot();
+    $data['designControls'] = true;
+    $data['theme']['light']['primary'] = '#175844';
+    $frames = Http::sequence()->push($data)->push('', 410);
+    $preview = liveJumpPreview(Http::response([]), frames: $frames, platform: $platform);
+    $preview->assertNativeCalled('NativeUI.Theme.Set', fn ($p) => $p['light']['primary'] === '#175844');
+    $preview->firePoll('refreshPreview')->assertNativeCalled('NativeUI.Theme.Set', fn ($p) => $p === $shell);
+})->with(['ios', 'android']);
+
+test('native feedback is opt in and ignores invalid and repeated destinations', function (string $mode, int $count) {
+    $preview = feedbackPreview(Http::response(), Http::response(jumpPreviewSnapshot() + ['tapFeedback' => $mode]));
+    $preview->call('go', '/s2')->call('go', '/missing')
+        ->assertNativeCalledTimes('Device.Vibrate', $count);
+})->with([['navigation', 1], ['navigationAndSaves', 1], ['off', 0], ['unknown', 0]]);
+
+test('live save feedback waits for a confirmed successful write', function (string $platform) {
+    $snapshot = liveJumpSnapshot() + ['tapFeedback' => 'navigationAndSaves', 'saveNotice' => 'alert'];
+    $preview = liveJumpPreview(Http::response(liveJumpScreen()), frames: Http::response($snapshot), platform: $platform)
+        ->call('go', 'action:24')
+        ->assertNativeNotCalled('Device.Vibrate')->assertNativeNotCalled('Dialog.Alert');
+    $preview->tap('Delete')->wait()->assertNativeCalledTimes('Device.Vibrate', 1)
+        ->assertNativeCalled('Dialog.Alert', fn ($alert) => $alert['title'] === 'Saved');
+})->with(['ios', 'android']);
+
+it('shows and dismisses a themed save alert after success', function (string $platform, string $style) {
+    $snapshot = liveJumpSnapshot() + ['saveNotice' => 'alert', 'alertStyle' => $style];
+    liveJumpPreview(Http::response(liveJumpScreen()), frames: Http::response($snapshot), platform: $platform)
+        ->call('go', 'action:24')->assertDontSee('Your changes were saved.')
+        ->tap('Delete')->wait()->assertNativeNotCalled('Dialog.Alert')
+        ->assertSee('Your changes were saved.')->tap('OK')->assertDontSee('Your changes were saved.');
+})->with(['ios', 'android'])->with(['app', 'accent']);
+
+it('restores app tabs after leaving a screen with a classic override', function () {
+    $snapshot = jumpPreviewSnapshot();
+    $snapshot['ios'] = ['tab_bar' => 'glass'];
+    $snapshot['screens'][0]['designOverrides'] = ['ios' => ['tab_bar' => 'solid'], 'home' => '/s2'];
+    $snapshot['screens'][0]['tabs'] = $snapshot['screens'][1]['tabs'] = [
+        ['url' => '/s1', 'label' => 'Events', 'icon' => 'home', 'ios' => 'house.fill'],
+        ['url' => '/s2', 'label' => 'Details', 'icon' => 'star', 'ios' => 'star.fill'],
+    ];
+    $preview = liveJumpPreview(Http::sequence(), frames: Http::response($snapshot), platform: 'ios');
+    $preview->assertMissingElement('native_root_tabs')->tap('Details')
+        ->assertElement('native_root_tabs')->tap('sn-s1')->assertMissingElement('native_root_tabs');
+});

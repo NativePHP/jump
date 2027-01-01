@@ -2,7 +2,7 @@
     @php(\App\Support\SuperNativeRenderer::render($data, $path, null, $canGoBack, $previewValues ?? [], $previewGestures ?? null))
 @else
 @php($shell = \App\Support\SuperNativeRenderer::shell($needsAuth || $readError ? null : $data, $path, $frame))
-<column class="{{ $shell['class'] }}" ref="{{ $shell['ref'] }}">
+<column :native-poll="(($entering ?? false) || ($success ?? false)) ? 65 : 0" class="{{ $shell['class'] }}" ref="{{ $shell['ref'] }}">
     @if ($needsAuth && $data)
         @include('native.supernative-auth')
     @elseif ($loadingScreen)
@@ -261,6 +261,17 @@
             @endif
         </bottom-sheet>
         @endif
+    @endif
+    @if ($saveAlert ?? null)
+        <pressable ref="save-alert" @press="dismissSaveAlert" class="absolute top-0 bottom-0 left-0 right-0 bg-black/40 items-center justify-center px-6">
+            <column :scale="($success ?? false) && ($data['saveEffect'] ?? 'Pop') === 'Pop' ? 0.88 : 1" :translate-y="($success ?? false) && ($data['saveEffect'] ?? 'Pop') === 'Rise' ? 14 : 0" animate-duration="260" class="w-full max-w-[316] items-center rounded-3xl shadow-lg p-6 gap-3 {{ $saveAlert === 'accent' ? 'bg-theme-primary' : 'bg-theme-surface' }}">
+                <text class="text-xl font-bold {{ $saveAlert === 'accent' ? 'text-theme-on-primary' : 'text-theme-on-surface' }}">Saved</text>
+                <text class="{{ $saveAlert === 'accent' ? 'text-theme-on-primary' : 'text-theme-on-surface' }}">Your changes were saved.</text>
+                <pressable @press="dismissSaveAlert" class="w-full rounded-full py-3 items-center {{ $saveAlert === 'accent' ? 'bg-theme-on-primary' : 'bg-theme-primary' }}">
+                    <text class="font-semibold {{ $saveAlert === 'accent' ? 'text-theme-primary' : 'text-theme-on-primary' }}">OK</text>
+                </pressable>
+            </column>
+        </pressable>
     @endif
 </column>
 @endif
